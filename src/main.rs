@@ -2,8 +2,12 @@
 // Temporary while milestones land; removed in M6.
 #![allow(dead_code)]
 
+mod activate;
+mod anim;
+mod app;
 mod config;
 mod dump;
+mod input;
 mod layout;
 mod model;
 mod render;
@@ -127,5 +131,34 @@ fn main() {
     if cli.list_windows {
         attach_console();
         windows_enum::print_windows();
+        return;
+    }
+    if !single_instance() {
+        tracing::info!("another instance is already running; exiting");
+        return;
+    }
+    match app::App::new(cfg) {
+        Ok(mut app) => {
+            if let Err(e) = app.run() {
+                tracing::error!("message loop ended with error: {e:#}");
+            }
+        }
+        Err(e) => tracing::error!("startup failed: {e:#}"),
+    }
+    tracing::info!("Sweep exiting");
+}
+
+/// Holds a named mutex for the lifetime of the process.
+fn single_instance() -> bool {
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+    // SAFETY: the handle is intentionally leaked so the mutex lives until exit.
+    unsafe {
+        let r = CreateMutexW(
+            None,
+            true,
+            windows::core::w!("Local\\SweepOverviewSingleInstance"),
+        );
+        r.is_ok() && GetLastError() != ERROR_ALREADY_EXISTS
     }
 }

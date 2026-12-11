@@ -15,7 +15,7 @@ pub struct Config {
     pub start_threshold: f64,
     /// Release speed (progress per second) that counts as a flick.
     pub flick_velocity: f64,
-    /// Keyboard shortcut that toggles the overview, e.g. "Ctrl+Alt+Space". Empty disables it.
+    /// Keyboard shortcut that toggles the overview, e.g. "Win+Alt+Space". Empty disables it.
     pub hotkey: String,
     /// Spring stiffness for open/close animations.
     pub spring_stiffness: f64,
@@ -50,7 +50,7 @@ impl Default for Config {
             swipe_distance: 0.35,
             start_threshold: 0.025,
             flick_velocity: 1.6,
-            hotkey: "Ctrl+Alt+Space".into(),
+            hotkey: "Win+Alt+Space".into(),
             spring_stiffness: 420.0,
             spring_damping: 41.0,
             corner_radius: 12.0,
