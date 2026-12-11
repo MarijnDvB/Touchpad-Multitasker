@@ -32,9 +32,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow,
     GetLastActivePopup, IsWindow, IsWindowVisible, MsgWaitForMultipleObjectsEx, PeekMessageW,
     PostMessageW, PostQuitMessage, RegisterClassExW, TranslateMessage, MSG, MWMO_INPUTAVAILABLE,
-    PM_REMOVE, QS_ALLINPUT, WM_CLOSE, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+    PM_REMOVE, QS_ALLINPUT, WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_HOTKEY,
+    WM_INPUT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
+    WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 /// From WinUser.h (lives in the Controls feature of the windows crate).
@@ -119,6 +119,8 @@ pub struct App {
     close_hovered: bool,
     pressed: Option<(usize, Hit, u32)>,
     tracking_leave: bool,
+    /// Typed filter text (M7).
+    search: String,
 }
 
 fn gesture_config(cfg: &Config) -> GestureConfig {
@@ -174,6 +176,7 @@ impl App {
             close_hovered: false,
             pressed: None,
             tracking_leave: false,
+            search: String::new(),
         };
         hotkey::register_toggle(ctl, &app.cfg.hotkey);
         TASKBAR_CREATED.store(tray::taskbar_created_message(), Ordering::Relaxed);
@@ -428,6 +431,8 @@ impl App {
                     0.0
                 };
                 it.hover = approach(it.hover, h, 16.0, dt as f32);
+                let shown = if it.filtered { 0.0 } else { 1.0 };
+                it.shown = approach(it.shown, shown, 14.0, dt as f32);
                 it.close_hover = approach(it.close_hover, ch, 20.0, dt as f32);
                 if it.closing.is_some() && it.presence > 0.0 {
                     it.presence = approach(it.presence, 0.0, 14.0, dt as f32);
@@ -579,6 +584,83 @@ impl App {
         }
     }
 
+    fn on_escape(&mut self) {
+        if self.search.is_empty() {
+            self.close();
+        } else {
+            self.search.clear();
+            self.apply_search();
+        }
+    }
+
+    fn on_char(&mut self, c: u32) {
+        if !self.cfg.search || !self.is_open() {
+            return;
+        }
+        match c {
+            0x08 => {
+                self.search.pop();
+            }
+            0x7F => self.search.clear(), // Ctrl+Backspace
+            0x0D => {
+                self.activate_first_match();
+                return;
+            }
+            0x1B => return,
+            c if c >= 0x20 => {
+                if let Some(ch) = char::from_u32(c) {
+                    if self.search.chars().count() < 64 {
+                        self.search.push(ch);
+                    }
+                }
+            }
+            _ => return,
+        }
+        self.apply_search();
+    }
+
+    /// Filters windows on all monitors by title or process name.
+    fn apply_search(&mut self) {
+        let q = self.search.to_lowercase();
+        for v in &mut self.views {
+            let mut changed = false;
+            for it in &mut v.items {
+                let hit = q.is_empty()
+                    || it.info.title.to_lowercase().contains(&q)
+                    || it.info.process.to_lowercase().contains(&q);
+                if it.filtered == hit {
+                    it.filtered = !hit;
+                    changed = true;
+                }
+            }
+            if changed {
+                v.relayout(true);
+            }
+        }
+        self.hovered = None;
+    }
+
+    /// Enter: activates the first visible window (top-left first).
+    fn activate_first_match(&mut self) {
+        let mut best: Option<(usize, isize, (f32, f32))> = None;
+        for (vi, v) in self.views.iter().enumerate() {
+            for it in v
+                .items
+                .iter()
+                .filter(|it| !it.filtered && it.closing.is_none())
+            {
+                let pos = (it.slot_to.y, it.slot_to.x);
+                if best.is_none_or(|(_, _, b)| pos < b) {
+                    best = Some((vi, it.info.hwnd.0 as isize, pos));
+                }
+            }
+        }
+        if let Some((vi, key, _)) = best {
+            self.views[vi].raised = Some(key);
+            self.close_to(Some(HWND(key as *mut _)));
+        }
+    }
+
     fn close_window(&mut self, vi: usize, key: isize) {
         let Some(it) = self.views[vi]
             .items
@@ -617,6 +699,7 @@ impl App {
             }
             self.active = false;
             self.prepared = false;
+            self.search.clear();
             self.scene.trim();
             self.closed_at = Some(Instant::now());
             self.set_escape_hotkey(false);
@@ -684,7 +767,8 @@ impl App {
         let Some(target) = v.overlay.as_mut().map(|o| o.target(gfx)).transpose()? else {
             return Ok(());
         };
-        let frame = v.frame(p, cfg, captures, icons, None);
+        let search = cfg.search.then_some((self.search.as_str(), p));
+        let frame = v.frame(p, cfg, captures, icons, search);
         let dc = &gfx.dc;
         // SAFETY: the target belongs to this device context; all drawing happens
         // between BeginDraw and EndDraw on this thread.
@@ -828,13 +912,17 @@ impl App {
             WM_HOTKEY => {
                 match msg.wParam.0 as i32 {
                     hotkey::HOTKEY_TOGGLE => self.toggle(),
-                    hotkey::HOTKEY_ESCAPE => self.close(),
+                    hotkey::HOTKEY_ESCAPE => self.on_escape(),
                     _ => {}
                 }
                 true
             }
             WM_KEYDOWN if msg.wParam.0 as u32 == hotkey::VK_ESCAPE && self.active => {
-                self.close();
+                self.on_escape();
+                true
+            }
+            WM_CHAR if self.active && self.view_of(msg.hwnd).is_some() => {
+                self.on_char(msg.wParam.0 as u32);
                 true
             }
             _ => false,

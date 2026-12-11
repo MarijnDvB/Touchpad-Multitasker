@@ -43,3 +43,4 @@ Eén regel per keuze, in de volgorde waarin ze zijn gemaakt.
 - Config openen gebeurt in Kladblok (een .toml heeft vaak geen standaard-app).
 - Autostart via `HKCU\...\Run` en volgt de config (bij opstarten en bij het herladen).
 - Eén instantie tegelijk (named mutex).
+- Zoeken (M7): typen in de open overview filtert op titel en procesnaam (hoofdletterongevoelig, over alle monitoren). Niet-passende vensters faden weg en de layout schuift. Enter activeert het eerste resultaat (linksboven), Esc wist eerst de zoektekst en sluit pas daarna. Uit te zetten met `search = false`.

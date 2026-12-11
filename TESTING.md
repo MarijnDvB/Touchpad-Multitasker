@@ -54,3 +54,8 @@ Wat alleen jij op je eigen machine kunt nalopen. Per milestone kort.
 - [ ] `autostart = true` in de config, en daarna één keer openen: na opnieuw aanmelden start Sweep vanzelf.
 - [ ] Met een tweede monitor: elke monitor toont zijn eigen vensters.
 - [ ] Na het sluiten blijft Sweep stil op de achtergrond (Taakbeheer: ~0% CPU).
+
+## M7 Zoeken
+
+- [ ] Open de overview en typ een deel van een venstertitel of programmanaam: alleen passende vensters blijven over, soepel geanimeerd.
+- [ ] Backspace werkt; Enter haalt het eerste resultaat naar voren; Esc wist de zoektekst, nog een keer Esc sluit.

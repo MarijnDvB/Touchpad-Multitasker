@@ -95,6 +95,7 @@ pub fn dump_overview(cfg: &Config, cli: &crate::Cli, out: &Path) -> Result<()> {
         for it in &mut view.items {
             it.filtered = !(it.info.title.to_lowercase().contains(&q)
                 || it.info.process.to_lowercase().contains(&q));
+            it.shown = if it.filtered { 0.0 } else { 1.0 };
         }
         view.relayout(false);
     }

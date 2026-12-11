@@ -27,6 +27,8 @@ pub struct Item {
     pub presence: f32,
     /// Hidden by the search filter.
     pub filtered: bool,
+    /// Animated visibility for the filter: 1 shown, 0 filtered out.
+    pub shown: f32,
     /// WM_CLOSE was sent at this time; the item fades out meanwhile.
     pub closing: Option<std::time::Instant>,
 }
@@ -83,6 +85,7 @@ impl View {
                 close_hover: 0.0,
                 presence: 1.0,
                 filtered: false,
+                shown: 1.0,
                 closing: None,
             })
             .collect();
@@ -126,8 +129,10 @@ impl View {
         } else {
             (lerp_rect(it.info.rect, slot, p), 1.0)
         };
-        if it.filtered {
-            opacity *= 1.0 - p;
+        // Filtered out: fades (only in the overview; when closed all are shown).
+        opacity *= lerp(1.0, it.shown, p);
+        if it.shown < 1.0 {
+            rect = rect.scale_centered(lerp(0.92, 1.0, it.shown));
         }
         // Closing a window: shrink a little and fade out.
         if it.presence < 1.0 {
