@@ -34,3 +34,7 @@ Eén regel per keuze, in de volgorde waarin ze zijn gemaakt.
 - Releasesnelheid: helling van progress over de laatste 80 ms (robuust tegen de schok bij het optillen); flick boven `flick_velocity` (progress/s), anders `progress > 0.5`. De spring start met die snelheid.
 - Bij vingers neer (exact N) worden vensters/layout al voorbereid en de captures async gestart, nog vóór er beweging is.
 - Config wordt herladen bij het begin van een open-cyclus als het bestand gewijzigd is (sneltoets, gesture, visuals, autostart).
+- Hover alleen als de overview (bijna) open is (progress > 0.95, geen vingers op de touchpad); hover-waarden animeren exponentieel (geen harde sprongen).
+- Kruisje of middelklik op een venster: `WM_CLOSE`, venster fadet en krimpt licht, daarna schuift de layout. Bestaat het na 700 ms nog: heeft het een modale popup (bijv. "opslaan?"), dan sluit de overview en krijgt die popup de focus; anders komt het venster gewoon terug.
+- Klikken handelen pas af bij loslaten op hetzelfde doel als bij indrukken (geen per-ongeluk-acties tijdens het openen).
+- Het aangeklikte venster wordt tijdens de sluitanimatie bovenop getekend en meteen geactiveerd, zodat de echte z-order klopt als de overlay verdwijnt.

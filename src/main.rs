@@ -11,6 +11,7 @@ mod config;
 mod dump;
 mod gesture;
 mod input;
+mod interaction;
 mod layout;
 mod model;
 mod render;

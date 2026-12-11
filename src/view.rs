@@ -27,6 +27,8 @@ pub struct Item {
     pub presence: f32,
     /// Hidden by the search filter.
     pub filtered: bool,
+    /// WM_CLOSE was sent at this time; the item fades out meanwhile.
+    pub closing: Option<std::time::Instant>,
 }
 
 impl Item {
@@ -81,6 +83,7 @@ impl View {
                 close_hover: 0.0,
                 presence: 1.0,
                 filtered: false,
+                closing: None,
             })
             .collect();
         self.raised = None;

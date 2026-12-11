@@ -7,11 +7,13 @@ use crate::config::Config;
 use crate::gesture::{Gesture, GestureConfig, GestureEvent};
 use crate::input::hotkey;
 use crate::input::touchpad::{self, Touchpad};
+use crate::interaction::{hit_test, Hit};
 use crate::render::gfx::Gfx;
 use crate::render::overlay::{self, Overlay};
 use crate::render::scene::Scene;
 use crate::shell::{window_icon, OwnedIcon};
 use crate::view::{IconCache, View};
+use crate::windows_enum::is_cloaked;
 use crate::windows_enum::{enumerate_monitors, enumerate_windows};
 use anyhow::{Context, Result};
 use std::cell::RefCell;
@@ -23,12 +25,18 @@ use windows::Win32::Foundation::{
     HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, IsWindow,
-    MsgWaitForMultipleObjectsEx, PeekMessageW, PostQuitMessage, RegisterClassExW, TranslateMessage,
-    MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT,
-    WM_KEYDOWN, WM_QUIT, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetLastActivePopup,
+    IsWindow, IsWindowVisible, MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, TranslateMessage, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE,
+    QS_ALLINPUT, WM_CLOSE, WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT, WM_SETTINGCHANGE,
+    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
+
+/// From WinUser.h (lives in the Controls feature of the windows crate).
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// Messages that arrive through the window procedure (sent, not posted).
 #[derive(Debug, Clone, Copy)]
@@ -92,6 +100,11 @@ pub struct App {
     touch_pending: bool,
     epoch: Instant,
     cfg_mtime: Option<SystemTime>,
+    /// Window under the mouse: (view index, HWND key) and whether over its close button.
+    hovered: Option<(usize, isize)>,
+    close_hovered: bool,
+    pressed: Option<(usize, Hit, u32)>,
+    tracking_leave: bool,
 }
 
 fn gesture_config(cfg: &Config) -> GestureConfig {
@@ -143,6 +156,10 @@ impl App {
             epoch: Instant::now(),
             cfg_mtime: config_mtime(),
             cfg,
+            hovered: None,
+            close_hovered: false,
+            pressed: None,
+            tracking_leave: false,
         };
         hotkey::register_toggle(ctl, &app.cfg.hotkey);
         if let Err(e) = touchpad::register(ctl) {
@@ -343,6 +360,8 @@ impl App {
             || self.driver == Driver::Gesture;
         self.driver = Driver::Spring { target: 0.0 };
         self.last_tick = Instant::now();
+        self.hovered = None;
+        self.close_hovered = false;
         self.set_escape_hotkey(false);
         if was_open && self.active {
             let to =
@@ -382,10 +401,189 @@ impl App {
             if v.relayout.settled(1.0) {
                 v.relayout = Spring::new(1.0, 0.0);
             }
+            let mut gone = false;
             for it in &mut v.items {
-                it.hover = approach(it.hover, 0.0, 18.0, dt as f32);
-                it.close_hover = approach(it.close_hover, 0.0, 18.0, dt as f32);
+                let key = it.info.hwnd.0 as isize;
+                let hovered = self.hovered.is_some_and(|(_, k)| k == key) && it.closing.is_none();
+                let h = if hovered { 1.0 } else { 0.0 };
+                let ch = if hovered && self.close_hovered {
+                    1.0
+                } else {
+                    0.0
+                };
+                it.hover = approach(it.hover, h, 16.0, dt as f32);
+                it.close_hover = approach(it.close_hover, ch, 20.0, dt as f32);
+                if it.closing.is_some() && it.presence > 0.0 {
+                    it.presence = approach(it.presence, 0.0, 14.0, dt as f32);
+                    gone |= it.presence == 0.0;
+                }
             }
+            if gone {
+                v.relayout(true);
+            }
+        }
+        self.check_closing();
+    }
+
+    /// Windows we asked to close: drop them when gone; if one is still there after
+    /// a moment (e.g. a "save changes?" dialog), show its dialog or bring it back.
+    fn check_closing(&mut self) {
+        let mut surface: Option<HWND> = None;
+        for v in &mut self.views {
+            let mut changed = false;
+            v.items.retain_mut(|it| {
+                let Some(t) = it.closing else { return true };
+                if it.presence > 0.0 {
+                    return true;
+                }
+                // SAFETY: plain queries on a possibly stale handle.
+                let (exists, visible) = unsafe {
+                    (
+                        IsWindow(Some(it.info.hwnd)).as_bool(),
+                        IsWindowVisible(it.info.hwnd).as_bool(),
+                    )
+                };
+                if !exists || !visible || is_cloaked(it.info.hwnd) {
+                    changed = true;
+                    return false;
+                }
+                if t.elapsed() < Duration::from_millis(700) {
+                    return true;
+                }
+                // Still open. A modal popup means the app asks something.
+                // SAFETY: plain query.
+                let popup = unsafe { GetLastActivePopup(it.info.hwnd) };
+                if popup != it.info.hwnd && !popup.is_invalid() {
+                    tracing::info!("close of {:?} shows a dialog; surfacing it", it.info.title);
+                    surface = Some(popup);
+                } else {
+                    tracing::info!("{:?} did not close; showing it again", it.info.title);
+                }
+                it.closing = None;
+                it.presence = 1.0;
+                changed = true;
+                true
+            });
+            if changed {
+                v.relayout(true);
+            }
+        }
+        if let Some(popup) = surface {
+            self.close_to(Some(popup));
+        }
+    }
+
+    fn can_hover(&self) -> bool {
+        self.active
+            && !self.touch_pending
+            && matches!(self.driver, Driver::Spring { target } if target > 0.5)
+            && self.progress.x > 0.95
+    }
+
+    fn view_of(&self, hwnd: HWND) -> Option<usize> {
+        self.views
+            .iter()
+            .position(|v| v.overlay.as_ref().is_some_and(|o| o.hwnd == hwnd))
+    }
+
+    fn hit_at(&self, vi: usize, lp: LPARAM) -> Hit {
+        let v = &self.views[vi];
+        let o = v.rect();
+        let x = o.x + (lp.0 & 0xFFFF) as i16 as f32;
+        let y = o.y + ((lp.0 >> 16) & 0xFFFF) as i16 as f32;
+        let hovered = self.hovered.filter(|(hv, _)| *hv == vi).map(|(_, k)| k);
+        hit_test(v, self.progress.x as f32, x, y, hovered)
+    }
+
+    fn on_mouse_move(&mut self, hwnd: HWND, lp: LPARAM) {
+        let Some(vi) = self.view_of(hwnd) else { return };
+        if !self.tracking_leave {
+            let mut tme = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            // SAFETY: tme is a properly initialised local.
+            self.tracking_leave = unsafe { TrackMouseEvent(&mut tme).is_ok() };
+        }
+        if !self.can_hover() {
+            self.hovered = None;
+            self.close_hovered = false;
+            return;
+        }
+        match self.hit_at(vi, lp) {
+            Hit::Close(k) => {
+                self.hovered = Some((vi, k));
+                self.close_hovered = true;
+            }
+            Hit::Window(k) => {
+                self.hovered = Some((vi, k));
+                self.close_hovered = false;
+            }
+            _ => {
+                self.hovered = None;
+                self.close_hovered = false;
+            }
+        }
+    }
+
+    fn on_button(&mut self, hwnd: HWND, msg: u32, lp: LPARAM) {
+        let Some(vi) = self.view_of(hwnd) else { return };
+        let button = match msg {
+            WM_LBUTTONDOWN | WM_LBUTTONUP => WM_LBUTTONDOWN,
+            _ => WM_MBUTTONDOWN,
+        };
+        let hit = self.hit_at(vi, lp);
+        if msg == WM_LBUTTONDOWN || msg == WM_MBUTTONDOWN {
+            self.pressed = Some((vi, hit, button));
+            return;
+        }
+        let Some((pv, phit, pb)) = self.pressed.take() else {
+            return;
+        };
+        if pv != vi || phit != hit || pb != button {
+            return;
+        }
+        // Clicks only act when the overview is (nearly) open.
+        if !self.is_open() || self.progress.x < 0.5 {
+            return;
+        }
+        match (button, hit) {
+            (WM_LBUTTONDOWN, Hit::Close(k)) | (WM_MBUTTONDOWN, Hit::Window(k)) => {
+                self.close_window(vi, k)
+            }
+            (WM_LBUTTONDOWN, Hit::Window(k)) => {
+                self.views[vi].raised = Some(k);
+                self.hovered = None;
+                self.close_to(Some(HWND(k as *mut _)));
+            }
+            (WM_LBUTTONDOWN, Hit::Empty) => self.close(),
+            _ => {}
+        }
+    }
+
+    fn close_window(&mut self, vi: usize, key: isize) {
+        let Some(it) = self.views[vi]
+            .items
+            .iter_mut()
+            .find(|it| it.info.hwnd.0 as isize == key)
+        else {
+            return;
+        };
+        // SAFETY: posting to a window of another process; fails cleanly under UIPI.
+        let r = unsafe { PostMessageW(Some(it.info.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        match r {
+            Ok(()) => {
+                tracing::info!("closing {:?}", it.info.title);
+                it.closing = Some(Instant::now());
+                self.hovered = None;
+            }
+            Err(e) => tracing::warn!(
+                "cannot close {:?} ({}): {e} (window of an elevated app?)",
+                it.info.title,
+                it.info.process
+            ),
         }
     }
 
@@ -584,6 +782,22 @@ impl App {
             WM_INPUT => {
                 self.on_raw_input(msg.lParam);
                 false // DefWindowProc must still see WM_INPUT
+            }
+            WM_MOUSEMOVE => {
+                self.on_mouse_move(msg.hwnd, msg.lParam);
+                true
+            }
+            WM_MOUSELEAVE => {
+                self.tracking_leave = false;
+                self.hovered = None;
+                self.close_hovered = false;
+                true
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP
+                if self.view_of(msg.hwnd).is_some() =>
+            {
+                self.on_button(msg.hwnd, msg.message, msg.lParam);
+                true
             }
             WM_HOTKEY => {
                 match msg.wParam.0 as i32 {

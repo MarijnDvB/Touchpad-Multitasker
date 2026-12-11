@@ -37,3 +37,12 @@ Wat alleen jij op je eigen machine kunt nalopen. Per milestone kort.
 - [ ] 2 vingers (scrollen) en 4 vingers doen niets met Sweep.
 - [ ] Voelt de afstand goed? Anders `swipe_distance` in de config aanpassen (standaard 0.35 = 35% van de touchpadhoogte).
 - Bij twijfel: start `sweep.exe --log-touchpad` en kijk in `%APPDATA%\Sweep\logs\` of er touchpad-regels verschijnen.
+
+## M5 Interactie
+
+- [ ] Met de muis over een venster: zachte lichte rand, titel eronder en een rond kruisje rechtsboven faden in.
+- [ ] Kruisje sluit het venster; de andere vensters schuiven soepel naar hun nieuwe plek. Middelklik doet hetzelfde.
+- [ ] Een venster met niet-opgeslagen werk: de "opslaan?"-vraag verschijnt vooraan.
+- [ ] Klik op een venster: de overview sluit en dat venster staat vooraan (ook als het geminimaliseerd was).
+- [ ] Klik op lege ruimte, `Esc` of 3 vingers omlaag: sluit.
+- [ ] Vensters van programma's die als administrator draaien worden getoond; sluiten/activeren kan mislukken (staat dan in de log).
