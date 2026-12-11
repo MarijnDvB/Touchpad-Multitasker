@@ -51,3 +51,4 @@ Eén regel per keuze, in de volgorde waarin ze zijn gemaakt.
 - De installer sluit een draaiende Sweep met de nieuwe exe (`--quit`, `WM_CLOSE` naar het controller-venster), omdat `taskkill` zonder /F alleen zichtbare vensters bereikt en de Restart Manager vragen stelt.
 - Autostart via de installer loopt via `--autostart on|off`, dat de regel in config.toml aanpast (opmerkingen en andere waarden blijven staan). Anders zou Sweep de Run-sleutel bij de start weer weghalen omdat de config `false` zegt.
 - Bij verwijderen: autostart weg en het Windows-gebaar terug op 1 (de standaard), met één Explorer-herstart. De config in `%APPDATA%\Sweep` blijft staan.
+- Explorer wordt herstart met de Windows-map als werkmap: anders erft het de werkmap van Sweep (de installatiemap) en blijft die map na verwijderen vergrendeld achter. Gevonden bij het testen van het verwijderen (0.1.2).

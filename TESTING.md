@@ -68,8 +68,9 @@ Wat alleen jij op je eigen machine kunt nalopen. Per milestone kort.
 - [ ] Werkt het toch nog niet: meld je één keer af en weer aan.
 - [ ] Windows-gebaar ooit terug willen: `sweep.exe --windows-swipe on`.
 
-## Installer (v0.1.1)
+## Installer (v0.1.2)
 
-- [ ] `SweepSetup-0.1.1.exe` dubbelklikken: Nederlandstalige wizard, geen admin-vraag, na Installeren draait Sweep.
-- [ ] Startmenu bevat "Sweep"; Instellingen > Apps bevat "Sweep 0.1.1".
-- [ ] Verwijderen via Apps: Sweep stopt, Explorer herstart één keer en het Windows-gebaar (Taakweergave) werkt weer. Daarna opnieuw installeren zet het weer uit. (Niet zelf getest, om je Explorer niet onnodig te herstarten.)
+- [ ] `SweepSetup-0.1.2.exe` dubbelklikken: Nederlandstalige wizard, geen admin-vraag, na Installeren draait Sweep.
+- [ ] Startmenu bevat "Sweep"; Instellingen > Apps bevat "Sweep 0.1.2".
+- [x] Verwijderen (zelf getest, stil): Sweep stopt, autostart, snelkoppeling, Apps-vermelding en de installatiemap zijn weg, het Windows-gebaar staat weer op 1 en Explorer is herstart; config blijft bewaard. Opnieuw installeren zet alles terug.
+- [ ] Via Instellingen > Apps verwijderen met de gewone wizard: zelfde resultaat, en Taakweergave werkt weer met 3 vingers.

@@ -153,12 +153,17 @@ pub fn restart_explorer() {
         // Windows may bring the shell back by itself; only start it when needed.
         std::thread::sleep(std::time::Duration::from_millis(800));
         if FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()).is_err() {
+            // Start it in the Windows folder: otherwise Explorer inherits our working
+            // directory (the install folder) and keeps it locked, so it cannot be
+            // removed on uninstall.
+            let windir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+            let dir = windows::core::HSTRING::from(windir);
             let r = ShellExecuteW(
                 None,
                 w!("open"),
                 w!("explorer.exe"),
                 None,
-                None,
+                &dir,
                 SW_SHOWNORMAL,
             );
             if r.0 as isize <= 32 {

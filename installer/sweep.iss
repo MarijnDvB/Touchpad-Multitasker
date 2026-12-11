@@ -60,7 +60,10 @@ Filename: "{app}\sweep.exe"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 ; Closes Sweep, removes autostart and turns Windows' own swipe back on.
-Filename: "{app}\sweep.exe"; Parameters: "--uninstall"; RunOnceId: "SweepCleanup"; Flags: runhidden waituntilterminated
+Filename: "{app}\sweep.exe"; Parameters: "--uninstall"; WorkingDir: "{sys}"; RunOnceId: "SweepCleanup"; Flags: runhidden waituntilterminated
+
+[UninstallDelete]
+Type: dirifempty; Name: "{app}"
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
