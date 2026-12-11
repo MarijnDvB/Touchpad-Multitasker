@@ -41,6 +41,9 @@ pub struct Config {
     pub autostart: bool,
     /// Show the search bar (type to filter windows).
     pub search: bool,
+    /// Turn Windows' own three-finger swipe (Task View) off while Sweep runs,
+    /// and restore it on quit. Only used when `fingers = 3`.
+    pub windows_swipe_off: bool,
 }
 
 impl Default for Config {
@@ -63,6 +66,7 @@ impl Default for Config {
             capture_keepalive_secs: 5.0,
             autostart: false,
             search: true,
+            windows_swipe_off: true,
         }
     }
 }

@@ -16,7 +16,7 @@ Laat je los, dan klapt de overview open of valt hij dicht.
 ## Installatie
 
 1. Download `sweep.exe` bij de nieuwste [release](../../releases) en zet hem ergens neer, bijvoorbeeld in `%LOCALAPPDATA%\Programs\Sweep\`.
-2. Zet in Windows het eigen 3-vingergebaar uit, anders vangt Windows het gebaar af:
+2. Sweep zet het eigen 3-vinger-veeggebaar van Windows (Taakweergave) automatisch uit zolang Sweep draait, en zet het terug bij **Afsluiten**. Neemt Windows het gebaar toch nog over? Zet het dan één keer handmatig uit:
    **Instellingen > Bluetooth en apparaten > Touchpad > Bewegingen met drie vingers > Vegen: Niets**.
 3. Start `sweep.exe`. Er verschijnt een icoon in het systeemvak (rechtsonder).
 4. Wil je dat Sweep automatisch start? Zet `autostart = true` in de config (zie hieronder).
@@ -61,6 +61,7 @@ gaan in zodra je de overview de volgende keer opent.
 | `capture_keepalive_secs` | `5.0` | hoelang vensteropnames na het sluiten actief blijven |
 | `autostart` | `false` | met Windows meestarten |
 | `search` | `true` | zoekbalk tonen |
+| `windows_swipe_off` | `true` | het 3-vinger-veeggebaar van Windows uitzetten zolang Sweep draait |
 
 ## Problemen oplossen
 
@@ -74,6 +75,7 @@ sweep.exe --list-windows                 # gefilterde vensters en monitoren
 sweep.exe --dump-layout out.png          # layout als rechthoeken
 sweep.exe --dump-overview out.png [--progress 0.5] [--hover N] [--monitor N] [--search tekst]
 sweep.exe --log-touchpad                 # contacten en gesture-state naar de log
+sweep.exe --windows-swipe status|off|on  # Windows' eigen 3-vinger-veeggebaar bekijken/uit/aan
 ```
 
 ## Bouwen

@@ -14,6 +14,7 @@ mod layout;
 mod model;
 mod render;
 mod shell;
+mod system_gesture;
 mod tray;
 mod view;
 mod windows_enum;
@@ -31,6 +32,8 @@ pub struct Cli {
     pub monitor: usize,
     pub search: Option<String>,
     pub log_touchpad: bool,
+    /// `--windows-swipe on|off|status`: manage Windows' own 3-finger swipe.
+    pub windows_swipe: Option<String>,
 }
 
 fn parse_cli() -> Result<Cli> {
@@ -53,6 +56,7 @@ fn parse_cli() -> Result<Cli> {
             "--monitor" => cli.monitor = value("--monitor")?.parse()?,
             "--search" => cli.search = Some(value("--search")?),
             "--log-touchpad" => cli.log_touchpad = true,
+            "--windows-swipe" => cli.windows_swipe = args.next(),
             "-h" | "--help" => {
                 println!(
                     "sweep [--list-windows] [--dump-layout out.png] [--dump-overview out.png \
@@ -141,6 +145,21 @@ fn main() {
             eprintln!("dump-overview failed: {e:#}");
             std::process::exit(1);
         }
+        return;
+    }
+    if let Some(mode) = cli.windows_swipe.as_deref() {
+        attach_console();
+        match mode {
+            "off" => {
+                system_gesture::disable();
+            }
+            "on" => system_gesture::restore(1),
+            _ => {}
+        }
+        println!(
+            "ThreeFingerSlideEnabled = {:?} (0 = Niets)",
+            system_gesture::read()
+        );
         return;
     }
     if cli.list_windows {

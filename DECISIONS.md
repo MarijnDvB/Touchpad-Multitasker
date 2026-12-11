@@ -44,3 +44,5 @@ Eén regel per keuze, in de volgorde waarin ze zijn gemaakt.
 - Autostart via `HKCU\...\Run` en volgt de config (bij opstarten en bij het herladen).
 - Eén instantie tegelijk (named mutex).
 - Zoeken (M7): typen in de open overview filtert op titel en procesnaam (hoofdletterongevoelig, over alle monitoren). Niet-passende vensters faden weg en de layout schuift. Enter activeert het eerste resultaat (linksboven), Esc wist eerst de zoektekst en sluit pas daarna. Uit te zetten met `search = false`.
+- Windows' eigen 3-vinger-veeggebaar (`HKCU\...\PrecisionTouchPad\ThreeFingerSlideEnabled`) zet Sweep zelf op 0 bij het starten en terug bij Afsluiten (config `windows_swipe_off`, alleen bij `fingers = 3`). Daarna worden de touchpad-parameters opnieuw toegepast (`SPI_GET/SETTOUCHPADPARAMETERS`) en wordt `WM_SETTINGCHANGE` gebroadcast, zodat Windows het zonder afmelden oppikt. Reden: gebruikers vergeten de instelling, en dan neemt Taakweergave het gebaar over.
+- `WM_CLOSE` op het controller-venster (bijv. `taskkill` zonder /F) sluit netjes af, zodat de instelling wordt teruggezet. Alt+F4 op de overlay sluit Sweep niet.

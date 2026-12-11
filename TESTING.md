@@ -59,3 +59,9 @@ Wat alleen jij op je eigen machine kunt nalopen. Per milestone kort.
 
 - [ ] Open de overview en typ een deel van een venstertitel of programmanaam: alleen passende vensters blijven over, soepel geanimeerd.
 - [ ] Backspace werkt; Enter haalt het eerste resultaat naar voren; Esc wist de zoektekst, nog een keer Esc sluit.
+
+## Feedback: Windows neemt het gebaar over
+
+- [ ] Sluit de oude Sweep (tray > Afsluiten) en start de nieuwe `target\release\sweep.exe`. Veeg met 3 vingers omhoog: alleen Sweep opent, Taakweergave niet meer.
+- [ ] Neemt Windows het toch nog over: zet in Instellingen > Bluetooth en apparaten > Touchpad > Bewegingen met drie vingers **Vegen** op **Niets** (of meld je één keer af en weer aan).
+- [ ] Tray > Afsluiten: het Windows-gebaar werkt daarna weer zoals vroeger.

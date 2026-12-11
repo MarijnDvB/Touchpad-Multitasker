@@ -12,6 +12,7 @@ use crate::render::gfx::Gfx;
 use crate::render::overlay::{self, Overlay};
 use crate::render::scene::Scene;
 use crate::shell::{window_icon, OwnedIcon};
+use crate::system_gesture;
 use crate::tray::{self, TrayCommand};
 use crate::view::{IconCache, View};
 use crate::windows_enum::is_cloaked;
@@ -19,7 +20,7 @@ use crate::windows_enum::{enumerate_monitors, enumerate_windows};
 use anyhow::{Context, Result};
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::w;
@@ -51,6 +52,7 @@ enum Event {
 }
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+static CONTROLLER: AtomicIsize = AtomicIsize::new(0);
 
 thread_local! {
     static EVENTS: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
@@ -70,6 +72,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         }
         m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
             push_event(Event::TaskbarCreated)
+        }
+        // A close request (e.g. `taskkill` without /F) quits cleanly so settings
+        // are restored. Alt+F4 on an overlay must not quit, so only the
+        // controller window reacts.
+        WM_CLOSE => {
+            if hwnd.0 as isize == CONTROLLER.load(Ordering::Relaxed) {
+                quit();
+            }
+            return LRESULT(0);
         }
         _ => {}
     }
@@ -121,6 +132,8 @@ pub struct App {
     tracking_leave: bool,
     /// Typed filter text (M7).
     search: String,
+    /// Previous value of Windows' three-finger swipe, restored on quit.
+    restore_swipe: Option<u32>,
 }
 
 fn gesture_config(cfg: &Config) -> GestureConfig {
@@ -177,10 +190,13 @@ impl App {
             pressed: None,
             tracking_leave: false,
             search: String::new(),
+            restore_swipe: None,
         };
         hotkey::register_toggle(ctl, &app.cfg.hotkey);
+        CONTROLLER.store(ctl.0 as isize, Ordering::Relaxed);
         TASKBAR_CREATED.store(tray::taskbar_created_message(), Ordering::Relaxed);
         tray::add(ctl);
+        app.sync_windows_swipe();
         if let Err(e) = touchpad::register(ctl) {
             tracing::warn!("touchpad raw input registration failed: {e:#}");
         }
@@ -304,6 +320,7 @@ impl App {
             }
         }
         crate::autostart::apply(self.cfg.autostart);
+        self.sync_windows_swipe();
     }
 
     /// Extracts icons for windows without a cached frame on a worker thread.
@@ -581,6 +598,18 @@ impl App {
             }
             (WM_LBUTTONDOWN, Hit::Empty) => self.close(),
             _ => {}
+        }
+    }
+
+    /// Keeps Windows' own three-finger swipe off (or restored) per the config.
+    fn sync_windows_swipe(&mut self) {
+        let want_off = self.cfg.windows_swipe_off && self.cfg.fingers == 3;
+        if want_off {
+            if let Some(prev) = system_gesture::disable() {
+                self.restore_swipe.get_or_insert(prev);
+            }
+        } else if let Some(prev) = self.restore_swipe.take() {
+            system_gesture::restore(prev);
         }
     }
 
@@ -1063,6 +1092,9 @@ fn create_controller_window() -> Result<HWND> {
 
 impl Drop for App {
     fn drop(&mut self) {
+        if let Some(prev) = self.restore_swipe.take() {
+            system_gesture::restore(prev);
+        }
         tray::remove(self.ctl);
         hotkey::unregister(self.ctl, hotkey::HOTKEY_TOGGLE);
         self.set_escape_hotkey(false);
