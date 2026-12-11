@@ -28,6 +28,7 @@ impl Rect {
     pub fn contains(&self, px: f32, py: f32) -> bool {
         px >= self.x && px < self.right() && py >= self.y && py < self.bottom()
     }
+    #[cfg(test)]
     pub fn intersects(&self, o: &Rect) -> bool {
         self.x < o.right() && o.x < self.right() && self.y < o.bottom() && o.y < self.bottom()
     }
@@ -46,19 +47,6 @@ impl Rect {
     pub fn scale_centered(&self, s: f32) -> Rect {
         let (cx, cy) = self.center();
         let (w, h) = (self.w * s, self.h * s);
-        Rect::new(cx - w * 0.5, cy - h * 0.5, w, h)
-    }
-    /// Largest rect with the aspect ratio `aspect` (w/h) centered inside `self`.
-    pub fn fit_aspect(&self, aspect: f32) -> Rect {
-        if aspect <= 0.0 || self.h <= 0.0 {
-            return *self;
-        }
-        let (w, h) = if self.w / self.h > aspect {
-            (self.h * aspect, self.h)
-        } else {
-            (self.w, self.w / aspect)
-        };
-        let (cx, cy) = self.center();
         Rect::new(cx - w * 0.5, cy - h * 0.5, w, h)
     }
 }
@@ -327,12 +315,5 @@ mod tests {
         let out = layout(&input, AREA, 32.0);
         check_invariants(&input, &out, AREA);
         assert!(out.rects[1].x < out.rects[0].x);
-    }
-
-    #[test]
-    fn fit_aspect_keeps_ratio() {
-        let r = Rect::new(0.0, 0.0, 400.0, 100.0).fit_aspect(2.0);
-        assert!((r.w / r.h - 2.0).abs() < EPS);
-        assert!((r.h - 100.0).abs() < EPS);
     }
 }

@@ -46,3 +46,11 @@ Wat alleen jij op je eigen machine kunt nalopen. Per milestone kort.
 - [ ] Klik op een venster: de overview sluit en dat venster staat vooraan (ook als het geminimaliseerd was).
 - [ ] Klik op lege ruimte, `Esc` of 3 vingers omlaag: sluit.
 - [ ] Vensters van programma's die als administrator draaien worden getoond; sluiten/activeren kan mislukken (staat dan in de log).
+
+## M6 Afwerking
+
+- [ ] Rechtsonder in het systeemvak staat het Sweep-icoon; rechtsklik toont het menu en **Afsluiten** stopt Sweep.
+- [ ] **Config openen** opent `config.toml` in Kladblok; een wijziging (bijv. `dim = 0.6`) is zichtbaar bij de volgende keer openen.
+- [ ] `autostart = true` in de config, en daarna één keer openen: na opnieuw aanmelden start Sweep vanzelf.
+- [ ] Met een tweede monitor: elke monitor toont zijn eigen vensters.
+- [ ] Na het sluiten blijft Sweep stil op de achtergrond (Taakbeheer: ~0% CPU).

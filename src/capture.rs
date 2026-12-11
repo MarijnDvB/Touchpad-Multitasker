@@ -309,10 +309,6 @@ impl CaptureManager {
     pub fn frame(&self, hwnd: HWND) -> Option<&Cached> {
         self.cache.get(&(hwnd.0 as isize))
     }
-
-    pub fn has_session(&self, hwnd: HWND) -> bool {
-        self.sessions.contains_key(&(hwnd.0 as isize))
-    }
 }
 
 fn create_cached(gfx: &Gfx, w: u32, h: u32) -> Result<Cached> {

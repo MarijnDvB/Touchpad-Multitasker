@@ -38,3 +38,8 @@ Eén regel per keuze, in de volgorde waarin ze zijn gemaakt.
 - Kruisje of middelklik op een venster: `WM_CLOSE`, venster fadet en krimpt licht, daarna schuift de layout. Bestaat het na 700 ms nog: heeft het een modale popup (bijv. "opslaan?"), dan sluit de overview en krijgt die popup de focus; anders komt het venster gewoon terug.
 - Klikken handelen pas af bij loslaten op hetzelfde doel als bij indrukken (geen per-ongeluk-acties tijdens het openen).
 - Het aangeklikte venster wordt tijdens de sluitanimatie bovenop getekend en meteen geactiveerd, zodat de echte z-order klopt als de overlay verdwijnt.
+- Multi-monitor: één overlay + view per monitor; een venster hoort bij de monitor waar het grootste deel op staat (`MonitorFromWindow`), geminimaliseerd: de monitor van de herstelde rect. Toetsenbordfocus gaat naar de overlay onder de cursor.
+- Tray-icoon (systeemvak): links klikken = overview, rechts = menu (Overview openen, Config openen, Logmap openen, Afsluiten). Wordt opnieuw toegevoegd na een Explorer-herstart (`TaskbarCreated`).
+- Config openen gebeurt in Kladblok (een .toml heeft vaak geen standaard-app).
+- Autostart via `HKCU\...\Run` en volgt de config (bij opstarten en bij het herladen).
+- Eén instantie tegelijk (named mutex).

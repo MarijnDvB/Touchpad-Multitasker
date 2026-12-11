@@ -1,6 +1,4 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-// Temporary while milestones land; removed in M6.
-#![allow(dead_code)]
 
 mod activate;
 mod anim;
@@ -16,6 +14,7 @@ mod layout;
 mod model;
 mod render;
 mod shell;
+mod tray;
 mod view;
 mod windows_enum;
 

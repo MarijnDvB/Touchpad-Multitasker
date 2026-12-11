@@ -12,27 +12,29 @@ use crate::render::gfx::Gfx;
 use crate::render::overlay::{self, Overlay};
 use crate::render::scene::Scene;
 use crate::shell::{window_icon, OwnedIcon};
+use crate::tray::{self, TrayCommand};
 use crate::view::{IconCache, View};
 use crate::windows_enum::is_cloaked;
 use crate::windows_enum::{enumerate_monitors, enumerate_windows};
 use anyhow::{Context, Result};
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::w;
 use windows::Win32::Foundation::{
-    HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
+    HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetLastActivePopup,
-    IsWindow, IsWindowVisible, MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW,
-    PostQuitMessage, RegisterClassExW, TranslateMessage, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE,
-    QS_ALLINPUT, WM_CLOSE, WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT, WM_SETTINGCHANGE,
-    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow,
+    GetLastActivePopup, IsWindow, IsWindowVisible, MsgWaitForMultipleObjectsEx, PeekMessageW,
+    PostMessageW, PostQuitMessage, RegisterClassExW, TranslateMessage, MSG, MWMO_INPUTAVAILABLE,
+    PM_REMOVE, QS_ALLINPUT, WM_CLOSE, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_QUIT,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 /// From WinUser.h (lives in the Controls feature of the windows crate).
@@ -43,7 +45,12 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 enum Event {
     DisplayChanged,
     SettingChanged,
+    /// Tray icon callback; the mouse message from lParam.
+    Tray(u32),
+    TaskbarCreated,
 }
+
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 thread_local! {
     static EVENTS: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
@@ -57,6 +64,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     match msg {
         WM_DISPLAYCHANGE => push_event(Event::DisplayChanged),
         WM_SETTINGCHANGE => push_event(Event::SettingChanged),
+        tray::WM_TRAY => {
+            push_event(Event::Tray((lp.0 & 0xFFFF) as u32));
+            return LRESULT(0);
+        }
+        m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
+            push_event(Event::TaskbarCreated)
+        }
         _ => {}
     }
     // SAFETY: default processing for our own windows.
@@ -162,6 +176,8 @@ impl App {
             tracking_leave: false,
         };
         hotkey::register_toggle(ctl, &app.cfg.hotkey);
+        TASKBAR_CREATED.store(tray::taskbar_created_message(), Ordering::Relaxed);
+        tray::add(ctl);
         if let Err(e) = touchpad::register(ctl) {
             tracing::warn!("touchpad raw input registration failed: {e:#}");
         }
@@ -601,6 +617,7 @@ impl App {
             }
             self.active = false;
             self.prepared = false;
+            self.scene.trim();
             self.closed_at = Some(Instant::now());
             self.set_escape_hotkey(false);
             tracing::debug!("overview closed");
@@ -700,8 +717,17 @@ impl App {
 
     fn on_shown(&mut self) {
         self.set_escape_hotkey(true);
-        // Keyboard focus for Esc and typing.
-        if let Some(o) = self.views.first().and_then(|v| v.overlay.as_ref()) {
+        // Keyboard focus for Esc and typing: the overlay on the monitor under the
+        // cursor.
+        let mut pt = POINT::default();
+        // SAFETY: out pointer is a local.
+        let _ = unsafe { GetCursorPos(&mut pt) };
+        let view = self
+            .views
+            .iter()
+            .find(|v| v.mon.rect.contains(pt.x as f32, pt.y as f32))
+            .or(self.views.first());
+        if let Some(o) = view.and_then(|v| v.overlay.as_ref()) {
             activate::activate(o.hwnd);
         }
     }
@@ -817,10 +843,31 @@ impl App {
 
     fn handle_events(&mut self) {
         let events: Vec<Event> = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
-        if events.is_empty() {
+        let mut refresh = false;
+        for e in events {
+            match e {
+                Event::DisplayChanged | Event::SettingChanged => refresh = true,
+                Event::TaskbarCreated => tray::add(self.ctl),
+                Event::Tray(m) if m == WM_LBUTTONUP => self.toggle(),
+                Event::Tray(m) if m == WM_RBUTTONUP || m == WM_CONTEXTMENU => {
+                    match tray::show_menu(self.ctl) {
+                        Some(TrayCommand::Toggle) => self.toggle(),
+                        Some(TrayCommand::OpenConfig) => {
+                            let _ = Config::load_or_create();
+                            tray::open_in_notepad(&crate::config::config_path());
+                        }
+                        Some(TrayCommand::OpenLogs) => tray::open_folder(&crate::config::log_dir()),
+                        Some(TrayCommand::Quit) => quit(),
+                        None => {}
+                    }
+                }
+                Event::Tray(_) => {}
+            }
+        }
+        if !refresh {
             return;
         }
-        tracing::info!("{events:?}: refreshing monitors and backgrounds");
+        tracing::info!("display/settings changed: refreshing monitors and backgrounds");
         for v in &mut self.views {
             v.bg = None;
         }
@@ -923,6 +970,14 @@ fn create_controller_window() -> Result<HWND> {
             None,
         )
         .context("creating controller window")
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        tray::remove(self.ctl);
+        hotkey::unregister(self.ctl, hotkey::HOTKEY_TOGGLE);
+        self.set_escape_hotkey(false);
     }
 }
 

@@ -83,6 +83,7 @@ impl Gesture {
         self.cfg = cfg;
     }
 
+    #[cfg(test)]
     pub fn is_tracking(&self) -> bool {
         matches!(self.state, State::Tracking { .. })
     }

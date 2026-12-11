@@ -43,8 +43,8 @@ pub struct Gfx {
     pub d3d: ID3D11Device,
     pub d3d_ctx: ID3D11DeviceContext,
     pub dxgi: IDXGIDevice,
-    pub d2d_factory: ID2D1Factory1,
-    pub d2d_device: ID2D1Device,
+    _d2d_factory: ID2D1Factory1,
+    _d2d_device: ID2D1Device,
     pub dc: ID2D1DeviceContext,
     pub dwrite: IDWriteFactory,
     pub wic: IWICImagingFactory,
@@ -143,8 +143,8 @@ impl Gfx {
             d3d,
             d3d_ctx,
             dxgi,
-            d2d_factory,
-            d2d_device,
+            _d2d_factory: d2d_factory,
+            _d2d_device: d2d_device,
             dc,
             dwrite,
             wic,
@@ -255,23 +255,6 @@ impl Gfx {
             let bmp = self.wic.CreateBitmapFromHICON(icon)?;
             self.bitmap_from_wic(&bmp.cast()?)
         }
-    }
-
-    pub fn bitmap_from_bgra(&self, w: u32, h: u32, pixels: &[u8]) -> Result<ID2D1Bitmap1> {
-        let props = bitmap_props(D2D1_BITMAP_OPTIONS_NONE);
-        // SAFETY: pixels holds w*h*4 bytes, checked below.
-        anyhow::ensure!(pixels.len() >= (w * h * 4) as usize);
-        Ok(unsafe {
-            self.dc.CreateBitmap(
-                D2D_SIZE_U {
-                    width: w,
-                    height: h,
-                },
-                Some(pixels.as_ptr() as *const _),
-                w * 4,
-                &props,
-            )?
-        })
     }
 
     /// Renders `draw` into an offscreen `w`x`h` bitmap and writes it as PNG.
