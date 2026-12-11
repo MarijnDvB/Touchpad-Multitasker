@@ -16,7 +16,7 @@ Laat je los, dan klapt de overview open of valt hij dicht.
 ## Installatie
 
 1. Download `sweep.exe` bij de nieuwste [release](../../releases) en zet hem ergens neer, bijvoorbeeld in `%LOCALAPPDATA%\Programs\Sweep\`.
-2. Sweep zet het eigen 3-vinger-veeggebaar van Windows (Taakweergave) automatisch uit zolang Sweep draait, en zet het terug bij **Afsluiten**. Neemt Windows het gebaar toch nog over? Zet het dan één keer handmatig uit:
+2. Sweep zet het eigen 3-vinger-veeggebaar van Windows (Taakweergave) bij de eerste start automatisch uit. Daarvoor herstart Sweep Explorer één keer (de taakbalk knippert kort, open Verkenner-vensters sluiten). Het blijft uit, ook na Afsluiten; terugzetten kan met `sweep.exe --windows-swipe on`. Neemt Windows het gebaar toch nog over? Zet het dan handmatig uit:
    **Instellingen > Bluetooth en apparaten > Touchpad > Bewegingen met drie vingers > Vegen: Niets**.
 3. Start `sweep.exe`. Er verschijnt een icoon in het systeemvak (rechtsonder).
 4. Wil je dat Sweep automatisch start? Zet `autostart = true` in de config (zie hieronder).
@@ -61,7 +61,7 @@ gaan in zodra je de overview de volgende keer opent.
 | `capture_keepalive_secs` | `5.0` | hoelang vensteropnames na het sluiten actief blijven |
 | `autostart` | `false` | met Windows meestarten |
 | `search` | `true` | zoekbalk tonen |
-| `windows_swipe_off` | `true` | het 3-vinger-veeggebaar van Windows uitzetten zolang Sweep draait |
+| `windows_swipe_off` | `true` | het 3-vinger-veeggebaar van Windows uitzetten (blijft uit; terug met `--windows-swipe on`) |
 
 ## Problemen oplossen
 

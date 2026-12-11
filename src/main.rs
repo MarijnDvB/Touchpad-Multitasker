@@ -153,7 +153,10 @@ fn main() {
             "off" => {
                 system_gesture::disable();
             }
-            "on" => system_gesture::restore(1),
+            "on" => {
+                system_gesture::set(1);
+            }
+            "restart-explorer" => system_gesture::restart_explorer(),
             _ => {}
         }
         println!(

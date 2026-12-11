@@ -132,8 +132,6 @@ pub struct App {
     tracking_leave: bool,
     /// Typed filter text (M7).
     search: String,
-    /// Previous value of Windows' three-finger swipe, restored on quit.
-    restore_swipe: Option<u32>,
 }
 
 fn gesture_config(cfg: &Config) -> GestureConfig {
@@ -190,7 +188,6 @@ impl App {
             pressed: None,
             tracking_leave: false,
             search: String::new(),
-            restore_swipe: None,
         };
         hotkey::register_toggle(ctl, &app.cfg.hotkey);
         CONTROLLER.store(ctl.0 as isize, Ordering::Relaxed);
@@ -601,15 +598,12 @@ impl App {
         }
     }
 
-    /// Keeps Windows' own three-finger swipe off (or restored) per the config.
+    /// Keeps Windows' own three-finger swipe off when the config asks for it.
+    /// It stays off after quitting (turning it back on costs an Explorer
+    /// restart); `sweep.exe --windows-swipe on` restores it.
     fn sync_windows_swipe(&mut self) {
-        let want_off = self.cfg.windows_swipe_off && self.cfg.fingers == 3;
-        if want_off {
-            if let Some(prev) = system_gesture::disable() {
-                self.restore_swipe.get_or_insert(prev);
-            }
-        } else if let Some(prev) = self.restore_swipe.take() {
-            system_gesture::restore(prev);
+        if self.cfg.windows_swipe_off && self.cfg.fingers == 3 {
+            system_gesture::disable();
         }
     }
 
@@ -1092,9 +1086,6 @@ fn create_controller_window() -> Result<HWND> {
 
 impl Drop for App {
     fn drop(&mut self) {
-        if let Some(prev) = self.restore_swipe.take() {
-            system_gesture::restore(prev);
-        }
         tray::remove(self.ctl);
         hotkey::unregister(self.ctl, hotkey::HOTKEY_TOGGLE);
         self.set_escape_hotkey(false);

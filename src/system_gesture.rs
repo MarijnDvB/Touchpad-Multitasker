@@ -1,21 +1,27 @@
-//! Turns Windows' own three-finger swipe off while Sweep runs (and back on when
-//! Sweep quits), so Task View does not take over the gesture.
+//! Turns Windows' own three-finger swipe off, so Task View does not take over
+//! the gesture.
 //!
 //! The setting lives in `HKCU\...\PrecisionTouchPad\ThreeFingerSlideEnabled`
-//! (0 = nothing, 1 = switch apps / show desktop, 2 = desktops, 3 = audio). After
-//! writing it, the touchpad parameters are re-applied and a settings change is
-//! broadcast so the input stack reloads them without signing out.
+//! (0 = nothing, 1 = switch apps / show desktop, 2 = desktops, 3 = audio). The
+//! gesture action is dispatched by twinui.dll inside Explorer, which reads the
+//! value only when Explorer starts; so after changing it Explorer is restarted
+//! once (the Settings app has a private channel for this).
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, LPARAM, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
     KEY_SET_VALUE, REG_DWORD, RRF_RT_REG_DWORD,
 };
+use windows::Win32::System::Threading::{
+    OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+};
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SendMessageTimeoutW, SystemParametersInfoW, HWND_BROADCAST, SMTO_ABORTIFHUNG, SPIF_SENDCHANGE,
-    SPIF_UPDATEINIFILE, SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    WM_SETTINGCHANGE,
+    FindWindowW, GetWindowThreadProcessId, PostMessageW, SendMessageTimeoutW,
+    SystemParametersInfoW, HWND_BROADCAST, SMTO_ABORTIFHUNG, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE,
+    SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    WM_SETTINGCHANGE, WM_USER,
 };
 
 const KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad");
@@ -98,27 +104,66 @@ fn apply() {
     }
 }
 
-/// Sets Windows' three-finger swipe to "nothing". Returns the previous value
-/// when it was changed, so it can be restored on quit.
+/// Sets Windows' three-finger swipe to "nothing" and restarts Explorer when the
+/// value actually changed. Returns the previous value when it was changed.
 pub fn disable() -> Option<u32> {
-    let current = read()?;
-    if current == 0 {
-        tracing::info!("Windows three-finger swipe already off");
-        return None;
-    }
-    if write(0) {
-        apply();
-        tracing::info!("Windows three-finger swipe turned off (was {current})");
-        Some(current)
-    } else {
-        tracing::warn!("could not turn off the Windows three-finger swipe");
-        None
-    }
+    set(0)
 }
 
-pub fn restore(previous: u32) {
-    if write(previous) {
-        apply();
-        tracing::info!("Windows three-finger swipe restored to {previous}");
+/// Sets the swipe to `value` (restarting Explorer if it changed).
+pub fn set(value: u32) -> Option<u32> {
+    let current = read().unwrap_or(1);
+    if current == value {
+        tracing::info!("Windows three-finger swipe already {value}");
+        return None;
+    }
+    if !write(value) {
+        tracing::warn!("could not change the Windows three-finger swipe");
+        return None;
+    }
+    apply();
+    tracing::info!(
+        "Windows three-finger swipe set to {value} (was {current}); restarting Explorer"
+    );
+    restart_explorer();
+    Some(current)
+}
+
+/// Gracefully restarts Explorer so twinui reads the gesture setting again.
+pub fn restart_explorer() {
+    // SAFETY: plain window/process calls; the process handle is closed.
+    unsafe {
+        let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) else {
+            tracing::warn!("Explorer taskbar not found; start Explorer manually");
+            return;
+        };
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(tray, Some(&mut pid));
+        let process = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid).ok();
+        // WM_USER + 436: asks Explorer to exit cleanly (like "Exit Explorer").
+        let _ = PostMessageW(Some(tray), WM_USER + 436, WPARAM(0), LPARAM(0));
+        if let Some(h) = process {
+            if WaitForSingleObject(h, 1500) != WAIT_OBJECT_0 {
+                tracing::warn!("Explorer did not exit in time; terminating it");
+                let _ = TerminateProcess(h, 1);
+                let _ = WaitForSingleObject(h, 3000);
+            }
+            let _ = CloseHandle(h);
+        }
+        // Windows may bring the shell back by itself; only start it when needed.
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        if FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()).is_err() {
+            let r = ShellExecuteW(
+                None,
+                w!("open"),
+                w!("explorer.exe"),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            );
+            if r.0 as isize <= 32 {
+                tracing::warn!("could not start Explorer again");
+            }
+        }
     }
 }
