@@ -4,6 +4,7 @@
 use super::gfx::{color, rf, rounded, wide, Gfx};
 use crate::layout::Rect;
 use crate::model::Metrics;
+use crate::shell::WallpaperFit;
 use anyhow::Result;
 use std::collections::HashMap;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -407,7 +408,7 @@ impl Scene {
             dc.DrawText(
                 &wide(label),
                 &font,
-                &rf(r.inset(r.h * 0.4)),
+                &rf(Rect::new(r.x + r.h * 0.5, r.y, r.w - r.h, r.h)),
                 b,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
@@ -519,7 +520,7 @@ fn draw_nine_slice(dc: &ID2D1DeviceContext, s: &ShadowSprite, window: Rect, opac
 /// overlay at `overlay`), plus a blurred and dimmed copy.
 pub fn build_background(
     gfx: &Gfx,
-    wallpaper: Option<&ID2D1Bitmap1>,
+    wallpaper: Option<(&ID2D1Bitmap1, WallpaperFit)>,
     fill: D2D1_COLOR_F,
     monitor: Rect,
     overlay: Rect,
@@ -535,15 +536,24 @@ pub fn build_background(
         dc.SetTarget(&sharp);
         dc.BeginDraw();
         dc.Clear(Some(&fill));
-        if let Some(wp) = wallpaper {
+        if let Some((wp, fit)) = wallpaper {
             let sz = wp.GetSize();
-            // "Fill": cover the monitor, keep aspect, center.
-            let dst = Rect::new(0.0, 0.0, monitor.w, monitor.h);
-            let s = (dst.w / sz.width).max(dst.h / sz.height);
-            let (iw, ih) = (sz.width * s, sz.height * s);
+            let (iw, ih) = match fit {
+                WallpaperFit::Fill => {
+                    let s = (monitor.w / sz.width).max(monitor.h / sz.height);
+                    (sz.width * s, sz.height * s)
+                }
+                WallpaperFit::Fit => {
+                    let s = (monitor.w / sz.width).min(monitor.h / sz.height);
+                    (sz.width * s, sz.height * s)
+                }
+                WallpaperFit::Stretch => (monitor.w, monitor.h),
+                WallpaperFit::Center => (sz.width, sz.height),
+            };
+            // Centered on the monitor, shifted into overlay coordinates.
             let img = Rect::new(
-                (dst.w - iw) * 0.5 + monitor.x - overlay.x,
-                (dst.h - ih) * 0.5 + monitor.y - overlay.y,
+                (monitor.w - iw) * 0.5 + monitor.x - overlay.x,
+                (monitor.h - ih) * 0.5 + monitor.y - overlay.y,
                 iw,
                 ih,
             );

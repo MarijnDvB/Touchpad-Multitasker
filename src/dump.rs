@@ -68,3 +68,90 @@ pub fn dump_layout(cfg: &Config, monitor_index: usize, out: &Path) -> Result<()>
     }
     Ok(())
 }
+
+/// `--dump-overview`: renders the real overview (captures, wallpaper, corners,
+/// shadows) offscreen at `progress` and writes it as PNG.
+pub fn dump_overview(cfg: &Config, cli: &crate::Cli, out: &Path) -> Result<()> {
+    use crate::capture::CaptureManager;
+    use crate::render::scene::Scene;
+    use crate::view::{IconCache, View};
+    use std::time::{Duration, Instant};
+
+    let monitors = enumerate_monitors();
+    let mon = *monitors
+        .get(cli.monitor)
+        .with_context(|| format!("no monitor {}", cli.monitor))?;
+    let gfx = Gfx::new()?;
+    let mut scene = Scene::new(&gfx)?;
+    let mut captures = CaptureManager::new(&gfx)?;
+    let mut icons = IconCache::new();
+    let mut view = View::new(mon, cfg, None);
+    let windows = enumerate_windows();
+    view.populate(&windows);
+
+    let search = cli.search.clone().unwrap_or_default();
+    if !search.is_empty() {
+        let q = search.to_lowercase();
+        for it in &mut view.items {
+            it.filtered = !(it.info.title.to_lowercase().contains(&q)
+                || it.info.process.to_lowercase().contains(&q));
+        }
+        view.relayout(false);
+    }
+
+    let t0 = Instant::now();
+    view.ensure_background(&gfx, cfg);
+    let t_bg = t0.elapsed();
+    scene.prepare(&gfx, &view.mx)?;
+
+    let hwnds: Vec<_> = view.items.iter().map(|i| i.info.hwnd).collect();
+    captures.ensure(&hwnds);
+    let want = view.items.iter().filter(|i| !i.info.minimized).count();
+    let deadline = Instant::now() + Duration::from_millis(2000);
+    loop {
+        captures.poll(&gfx);
+        let have = view
+            .items
+            .iter()
+            .filter(|i| !i.info.minimized && captures.frame(i.info.hwnd).is_some())
+            .count();
+        if have >= want || Instant::now() > deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    view.ensure_icons(&gfx, &captures, &mut icons);
+    if let Some(h) = cli.hover {
+        if let Some(it) = view.items.get_mut(h) {
+            it.hover = 1.0;
+        }
+    }
+
+    let p = cli.progress.clamp(0.0, 1.0) as f32;
+    let frame = view.frame(
+        p,
+        cfg,
+        &captures,
+        &icons,
+        cfg.search.then_some((search.as_str(), p)),
+    );
+    let (w, h) = (view.rect().w as u32, view.rect().h as u32);
+    gfx.render_to_png(w, h, out, |dc| view.draw(&gfx, &mut scene, dc, &frame))?;
+
+    println!(
+        "wrote {} (progress {p}, background built in {t_bg:?})",
+        out.display()
+    );
+    for (i, it) in view.items.iter().enumerate() {
+        let f = captures.frame(it.info.hwnd);
+        println!(
+            "  [{i}] \"{}\" min={} frame={:?} outer={:?} visible={:?}",
+            it.info.title,
+            it.info.minimized,
+            f.map(|c| (c.width, c.height)),
+            it.info.outer,
+            it.info.rect
+        );
+    }
+    Ok(())
+}

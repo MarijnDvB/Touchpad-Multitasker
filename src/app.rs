@@ -1,25 +1,28 @@
 //! Message loop: input -> gesture/progress -> render, one overlay per monitor.
 
 use crate::activate;
-use crate::anim::{approach, lerp, lerp_rect, smoothstep, Spring, SpringParams};
+use crate::anim::{approach, Spring, SpringParams};
+use crate::capture::{self, CaptureManager};
 use crate::config::Config;
 use crate::input::hotkey;
-use crate::layout::Rect;
-use crate::model::{layout_for_monitor, Metrics};
-use crate::render::gfx::{color, Gfx};
+use crate::render::gfx::Gfx;
 use crate::render::overlay::{self, Overlay};
-use crate::render::scene::{build_background, Background, FrameVisual, ItemVisual, Scene};
-use crate::windows_enum::{enumerate_monitors, enumerate_windows, MonitorInfo, WindowInfo};
+use crate::render::scene::Scene;
+use crate::shell::{window_icon, OwnedIcon};
+use crate::view::{IconCache, View};
+use crate::windows_enum::{enumerate_monitors, enumerate_windows};
 use anyhow::{Context, Result};
 use std::cell::RefCell;
-use std::time::Instant;
+use std::collections::HashSet;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
 use windows::core::w;
 use windows::Win32::Foundation::{
     HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, IsWindow,
     MsgWaitForMultipleObjectsEx, PeekMessageW, PostQuitMessage, RegisterClassExW, TranslateMessage,
     MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_DISPLAYCHANGE, WM_HOTKEY, WM_KEYDOWN,
     WM_QUIT, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
@@ -59,29 +62,12 @@ enum Driver {
     Spring { target: f64 },
 }
 
-struct Item {
-    info: WindowInfo,
-    /// Layout slot the window moves to; animated between `slot_from` and `slot_to`
-    /// when the layout changes while open.
-    slot_from: Rect,
-    slot_to: Rect,
-    hover: f32,
-    close_hover: f32,
-}
-
-struct View {
-    mon: MonitorInfo,
-    mx: Metrics,
-    overlay: Overlay,
-    bg: Option<Background>,
-    items: Vec<Item>,
-    relayout: Spring,
-}
-
 pub struct App {
     cfg: Config,
     gfx: Gfx,
     scene: Scene,
+    captures: CaptureManager,
+    icons: IconCache,
     ctl: HWND,
     views: Vec<View>,
     progress: Spring,
@@ -89,8 +75,17 @@ pub struct App {
     last_tick: Instant,
     /// The overview is shown (overlays visible).
     active: bool,
+    /// Windows/layout are prepared for the current open cycle.
+    prepared: bool,
     prev_foreground: HWND,
     escape_registered: bool,
+    closed_at: Option<Instant>,
+    /// Capture sessions still have to be started (deferred until after the first
+    /// frame so the animation never waits for them).
+    captures_pending: Vec<HWND>,
+    icon_tx: Sender<(isize, Option<OwnedIcon>)>,
+    icon_rx: Receiver<(isize, Option<OwnedIcon>)>,
+    icons_in_flight: HashSet<isize>,
 }
 
 impl App {
@@ -99,21 +94,34 @@ impl App {
         let ctl = create_controller_window()?;
         let gfx = Gfx::new()?;
         let scene = Scene::new(&gfx)?;
+        let captures = CaptureManager::new(&gfx)?;
+        capture::request_borderless_access();
+        let (icon_tx, icon_rx) = channel();
         let mut app = Self {
             cfg,
             gfx,
             scene,
+            captures,
+            icons: IconCache::new(),
             ctl,
             views: Vec::new(),
             progress: Spring::default(),
             driver: Driver::Spring { target: 0.0 },
             last_tick: Instant::now(),
             active: false,
+            prepared: false,
             prev_foreground: HWND::default(),
             escape_registered: false,
+            closed_at: None,
+            captures_pending: Vec::new(),
+            icon_tx,
+            icon_rx,
+            icons_in_flight: HashSet::new(),
         };
         hotkey::register_toggle(ctl, &app.cfg.hotkey);
         app.rebuild_views()?;
+        app.warm_backgrounds();
+        app.warm_capture();
         Ok(app)
     }
 
@@ -124,88 +132,127 @@ impl App {
         }
     }
 
-    /// (Re)creates one overlay per monitor. Keeps existing overlays where possible.
+    /// (Re)creates one view + overlay per monitor, reusing existing overlays.
     fn rebuild_views(&mut self) -> Result<()> {
         let monitors = enumerate_monitors();
         let mut old = std::mem::take(&mut self.views);
         for mon in monitors {
-            let mx = Metrics::new(&self.cfg, mon.scale);
             let view = match old.iter().position(|v| v.mon.handle == mon.handle) {
                 Some(i) => {
                     let mut v = old.swap_remove(i);
-                    if v.mon.work != mon.work || v.mon.rect != mon.rect {
+                    if v.mon.work != mon.work || v.mon.rect != mon.rect || v.mon.scale != mon.scale
+                    {
                         v.bg = None;
                     }
-                    v.overlay.set_rect(mon.work)?;
-                    v.mon = mon;
-                    v.mx = mx;
-                    v
+                    if let Some(o) = v.overlay.as_mut() {
+                        o.set_rect(mon.work)?;
+                    }
+                    let overlay = v.overlay.take();
+                    let mut nv = View::new(mon, &self.cfg, overlay);
+                    nv.bg = v.bg.take();
+                    nv
                 }
-                None => View {
-                    overlay: Overlay::new(&self.gfx, mon.work)?,
-                    mon,
-                    mx,
-                    bg: None,
-                    items: Vec::new(),
-                    relayout: Spring::new(1.0, 0.0),
-                },
+                None => View::new(mon, &self.cfg, Some(Overlay::new(&self.gfx, mon.work)?)),
             };
             self.views.push(view);
         }
         Ok(())
     }
 
-    /// Collects windows and computes layouts; called when a gesture/hotkey starts.
+    /// Builds backgrounds and shadow sprites ahead of time, so opening is instant.
+    fn warm_backgrounds(&mut self) {
+        for v in &mut self.views {
+            v.ensure_background(&self.gfx, &self.cfg);
+            if let Err(e) = self.scene.prepare(&self.gfx, &v.mx) {
+                tracing::warn!("scene prepare: {e:#}");
+            }
+        }
+    }
+
+    /// Loads the capture machinery once, so the first real open is not slow.
+    fn warm_capture(&mut self) {
+        let t0 = Instant::now();
+        if let Some(w) = enumerate_windows().into_iter().find(|w| !w.minimized) {
+            self.captures.ensure(&[w.hwnd]);
+            self.captures.poll(&self.gfx);
+            self.captures.stop_all();
+        }
+        tracing::debug!("capture warm-up took {:?}", t0.elapsed());
+    }
+
+    /// Collects windows, computes layouts and starts captures. Called when a
+    /// gesture or the hotkey starts, before anything is visible.
     fn prepare(&mut self) {
+        let t0 = Instant::now();
         if let Err(e) = self.rebuild_views() {
             tracing::error!("rebuild views: {e:#}");
         }
         let windows = enumerate_windows();
         for v in &mut self.views {
-            let entries = layout_for_monitor(&windows, &v.mon, &v.mx);
-            v.items = entries
-                .into_iter()
-                .map(|(info, slot)| Item {
-                    info,
-                    slot_from: slot,
-                    slot_to: slot,
-                    hover: 0.0,
-                    close_hover: 0.0,
-                })
-                .collect();
-            v.relayout = Spring::new(1.0, 0.0);
+            v.populate(&windows);
         }
-        self.ensure_backgrounds();
-        for v in &self.views {
-            if let Err(e) = self.scene.prepare(&self.gfx, &v.mx) {
-                tracing::warn!("scene prepare: {e:#}");
-            }
-        }
+        self.warm_backgrounds();
+        let t_layout = t0.elapsed();
+        let hwnds: Vec<HWND> = windows.iter().map(|w| w.hwnd).collect();
+        self.captures.retain(&hwnds);
+        self.captures_pending = hwnds.clone();
+        let t_capture = t0.elapsed();
+        // SAFETY: IsWindow accepts any handle value.
+        self.captures
+            .forget(|k| unsafe { IsWindow(Some(HWND(k as *mut _))).as_bool() });
+        self.icons
+            .retain(|k, _| hwnds.iter().any(|h| h.0 as isize == *k));
+        self.captures.poll(&self.gfx);
+        self.request_icons();
+        self.prepared = true;
+        self.closed_at = None;
         tracing::debug!(
-            "prepared {} windows on {} monitors",
-            self.views.iter().map(|v| v.items.len()).sum::<usize>(),
-            self.views.len()
+            "prepared {} windows on {} monitors in {:?} (layout {:?}, captures {:?}; {} sessions)",
+            windows.len(),
+            self.views.len(),
+            t0.elapsed(),
+            t_layout,
+            t_capture,
+            self.captures.session_count()
         );
     }
 
-    fn ensure_backgrounds(&mut self) {
-        for v in &mut self.views {
-            if v.bg.is_some() {
-                continue;
+    /// Extracts icons for windows without a cached frame on a worker thread.
+    fn request_icons(&mut self) {
+        let mut todo = Vec::new();
+        for v in &self.views {
+            let size = ((64.0 * v.mx.scale).round() as u32).max(32);
+            for it in &v.items {
+                let key = it.info.hwnd.0 as isize;
+                if self.icons.contains_key(&key)
+                    || self.icons_in_flight.contains(&key)
+                    || self.captures.frame(it.info.hwnd).is_some()
+                {
+                    continue;
+                }
+                self.icons_in_flight.insert(key);
+                todo.push((key, it.info.pid, size));
             }
-            let bg = build_background(
-                &self.gfx,
-                None,
-                color(0.12, 0.13, 0.16, 1.0),
-                v.mon.rect,
-                v.mon.work,
-                self.cfg.blur * v.mx.scale,
-                self.cfg.dim,
-            );
-            match bg {
-                Ok(b) => v.bg = Some(b),
-                Err(e) => tracing::warn!("background: {e:#}"),
+        }
+        if todo.is_empty() {
+            return;
+        }
+        let tx = self.icon_tx.clone();
+        std::thread::spawn(move || {
+            for (key, pid, size) in todo {
+                let icon = window_icon(HWND(key as *mut _), pid, size);
+                if tx.send((key, icon)).is_err() {
+                    break;
+                }
             }
+        });
+    }
+
+    fn receive_icons(&mut self) {
+        while let Ok((key, icon)) = self.icon_rx.try_recv() {
+            self.icons_in_flight.remove(&key);
+            let bmp = icon.and_then(|i| self.gfx.bitmap_from_hicon(i.icon).ok());
+            self.icons.insert(key, bmp);
         }
     }
 
@@ -222,7 +269,7 @@ impl App {
     }
 
     pub fn open(&mut self) {
-        if !self.active && self.progress.x <= 0.0 {
+        if !self.active && !self.prepared {
             self.prepare();
             // SAFETY: no arguments.
             self.prev_foreground = unsafe { GetForegroundWindow() };
@@ -277,12 +324,8 @@ impl App {
                 self.progress = Spring::new(target, 0.0);
             }
         }
-        let relayout_params = SpringParams {
-            stiffness: params.stiffness,
-            damping: params.damping,
-        };
         for v in &mut self.views {
-            v.relayout.step(1.0, relayout_params, dt);
+            v.relayout.step(1.0, params, dt);
             if v.relayout.settled(1.0) {
                 v.relayout = Spring::new(1.0, 0.0);
             }
@@ -293,18 +336,52 @@ impl App {
         }
     }
 
-    /// Shows overlays when progress leaves 0, hides them when it returns to 0.
+    /// Hides overlays once progress is back at 0.
     fn update_visibility(&mut self) {
         let closed = matches!(self.driver, Driver::Spring { target } if target == 0.0)
             && self.progress.x <= 0.0;
-        if closed && self.active {
+        if closed && (self.active || self.prepared) {
             for v in &mut self.views {
-                v.overlay.hide();
+                if let Some(o) = v.overlay.as_mut() {
+                    o.hide();
+                }
                 v.items.clear();
             }
             self.active = false;
+            self.prepared = false;
+            self.closed_at = Some(Instant::now());
+            self.captures_pending.clear();
             self.set_escape_hotkey(false);
             tracing::debug!("overview closed");
+        }
+    }
+
+    /// Stops capture sessions a while after closing.
+    fn housekeeping(&mut self, now: Instant) {
+        if let Some(t) = self.closed_at {
+            let keep = Duration::from_secs_f64(self.cfg.capture_keepalive_secs);
+            if now.saturating_duration_since(t) >= keep {
+                if self.captures.session_count() > 0 {
+                    tracing::debug!(
+                        "stopping {} capture sessions",
+                        self.captures.session_count()
+                    );
+                }
+                self.captures.stop_all();
+                self.closed_at = None;
+            }
+        }
+    }
+
+    /// Milliseconds until housekeeping needs to run, for the idle wait.
+    fn idle_timeout_ms(&self) -> u32 {
+        match self.closed_at {
+            Some(t) => {
+                let keep = Duration::from_secs_f64(self.cfg.capture_keepalive_secs);
+                let left = keep.saturating_sub(t.elapsed());
+                (left.as_millis() as u32).saturating_add(10)
+            }
+            None => u32::MAX,
         }
     }
 
@@ -326,54 +403,28 @@ impl App {
 
     fn try_render_view(&mut self, i: usize) -> Result<()> {
         let p = self.progress.x.clamp(0.0, 1.0) as f32;
-        let v = &mut self.views[i];
-        let origin = (v.overlay.rect.x, v.overlay.rect.y);
-        let relayout_t = v.relayout.x as f32;
-        let mx = v.mx;
-        // Draw bottom-most first (items are in z-order, top first).
-        let items: Vec<ItemVisual> = v
-            .items
-            .iter()
-            .rev()
-            .map(|it| {
-                let slot = lerp_rect(it.slot_from, it.slot_to, relayout_t);
-                let (rect, opacity) = if it.info.minimized {
-                    // Not on screen when closed: grow and fade in at the slot.
-                    (slot.scale_centered(lerp(0.85, 1.0, p)), p)
-                } else {
-                    (lerp_rect(it.info.rect, slot, p), 1.0)
-                };
-                ItemVisual {
-                    rect: rect.offset(-origin.0, -origin.1),
-                    radius: lerp(8.0 * mx.scale, mx.radius, p),
-                    opacity,
-                    content: None,
-                    icon: None,
-                    hover: it.hover,
-                    close_hover: it.close_hover,
-                    title: &it.info.title,
-                    shadow: p * self.cfg.shadow_opacity,
-                }
-            })
-            .collect();
-        let frame = FrameVisual {
-            progress: p,
-            background_alpha: smoothstep(0.0, 0.12, p),
-            items,
-            search: None,
+        let Self {
+            gfx,
+            scene,
+            captures,
+            icons,
+            views,
+            cfg,
+            ..
+        } = self;
+        let v = &mut views[i];
+        let Some(target) = v.overlay.as_mut().map(|o| o.target(gfx)).transpose()? else {
+            return Ok(());
         };
-        let target = v.overlay.target(&self.gfx)?;
-        let size = (v.overlay.rect.w, v.overlay.rect.h);
-        let dc = &self.gfx.dc;
+        let frame = v.frame(p, cfg, captures, icons, None);
+        let dc = &gfx.dc;
         // SAFETY: the target belongs to this device context; all drawing happens
         // between BeginDraw and EndDraw on this thread.
         unsafe {
             dc.SetTarget(&target);
             dc.BeginDraw();
         }
-        let r = self
-            .scene
-            .draw(&self.gfx, dc, size, v.bg.as_ref(), &mx, &frame);
+        let r = v.draw(gfx, scene, dc, &frame);
         // SAFETY: matches the BeginDraw above.
         unsafe {
             let end = dc.EndDraw(None, None);
@@ -382,23 +433,25 @@ impl App {
             end?;
         }
         drop(frame);
-        let v = &mut self.views[i];
-        v.overlay.present()?;
-        if !v.overlay.visible && p > 0.0 {
-            v.overlay.show();
-            if !self.active {
-                self.active = true;
-                self.on_shown();
-            }
+        let overlay = v.overlay.as_mut().context("overlay")?;
+        overlay.present()?;
+        let mut first_show = false;
+        if !overlay.visible && p > 0.0 {
+            overlay.show();
+            first_show = !self.active;
+        }
+        if first_show {
+            self.active = true;
+            self.on_shown();
         }
         Ok(())
     }
 
     fn on_shown(&mut self) {
         self.set_escape_hotkey(true);
-        // Keyboard focus for Esc and typing: give it to the overlay under the cursor.
-        if let Some(v) = self.views.first() {
-            activate::activate(v.overlay.hwnd);
+        // Keyboard focus for Esc and typing.
+        if let Some(o) = self.views.first().and_then(|v| v.overlay.as_ref()) {
+            activate::activate(o.hwnd);
         }
     }
 
@@ -422,20 +475,18 @@ impl App {
 
     fn handle_events(&mut self) {
         let events: Vec<Event> = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
-        for e in events {
-            match e {
-                Event::DisplayChanged | Event::SettingChanged => {
-                    tracing::info!("{e:?}: refreshing monitors and backgrounds");
-                    for v in &mut self.views {
-                        v.bg = None;
-                    }
-                    if !self.active {
-                        if let Err(err) = self.rebuild_views() {
-                            tracing::error!("rebuild views: {err:#}");
-                        }
-                    }
-                }
+        if events.is_empty() {
+            return;
+        }
+        tracing::info!("{events:?}: refreshing monitors and backgrounds");
+        for v in &mut self.views {
+            v.bg = None;
+        }
+        if !self.active && !self.prepared {
+            if let Err(err) = self.rebuild_views() {
+                tracing::error!("rebuild views: {err:#}");
             }
+            self.warm_backgrounds();
         }
     }
 
@@ -445,11 +496,14 @@ impl App {
         loop {
             let wants = self.needs_frame();
             let handles: Vec<HANDLE> = if wants {
-                self.views.iter().map(|v| v.overlay.waitable).collect()
+                self.views
+                    .iter()
+                    .filter_map(|v| v.overlay.as_ref().map(|o| o.waitable))
+                    .collect()
             } else {
                 Vec::new()
             };
-            let timeout = if wants { 25 } else { u32::MAX };
+            let timeout = if wants { 25 } else { self.idle_timeout_ms() };
             // SAFETY: handles are valid waitable objects owned by the overlays.
             let r = unsafe {
                 MsgWaitForMultipleObjectsEx(
@@ -472,18 +526,28 @@ impl App {
                 }
             }
             self.handle_events();
+            let now = Instant::now();
             if !wants {
+                self.housekeeping(now);
                 continue;
             }
             let idx = r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
-            let now = Instant::now();
-            if idx < handles.len() {
+            if idx < handles.len() || r == WAIT_TIMEOUT {
                 self.tick(now);
-                self.render_view(idx);
-            } else if r == WAIT_TIMEOUT {
-                self.tick(now);
-                for i in 0..self.views.len() {
-                    self.render_view(i);
+                if self.prepared {
+                    self.captures.poll(&self.gfx);
+                    self.receive_icons();
+                }
+                if idx < handles.len() {
+                    self.render_view(idx);
+                } else {
+                    for i in 0..self.views.len() {
+                        self.render_view(i);
+                    }
+                }
+                if !self.captures_pending.is_empty() {
+                    let list = std::mem::take(&mut self.captures_pending);
+                    self.captures.ensure_async(&list);
                 }
             }
             self.update_visibility();

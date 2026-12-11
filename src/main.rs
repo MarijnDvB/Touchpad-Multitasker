@@ -5,12 +5,15 @@
 mod activate;
 mod anim;
 mod app;
+mod capture;
 mod config;
 mod dump;
 mod input;
 mod layout;
 mod model;
 mod render;
+mod shell;
+mod view;
 mod windows_enum;
 
 use anyhow::Result;
@@ -124,6 +127,16 @@ fn main() {
         attach_console();
         if let Err(e) = dump::dump_layout(&cfg, cli.monitor, out) {
             eprintln!("dump-layout failed: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(out) = &cli.dump_overview {
+        attach_console();
+        capture::request_borderless_access();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        if let Err(e) = dump::dump_overview(&cfg, &cli, out) {
+            eprintln!("dump-overview failed: {e:#}");
             std::process::exit(1);
         }
         return;

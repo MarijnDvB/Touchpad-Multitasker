@@ -22,3 +22,9 @@ Eén regel per keuze, in de volgorde waarin ze zijn gemaakt.
 - Esc werkt via een tijdelijke globale hotkey zolang de overview open is (betrouwbaar, ook als de overlay geen focus heeft) en via WM_KEYDOWN.
 - Activeren: leeg `SendInput`-muisevent (zoals PowerToys) + `SetForegroundWindow`, met `AttachThreadInput` als fallback; geen Alt-truc (dat opent menubalken).
 - Bij sluiten zonder keuze krijgt het venster dat vóór openen focus had die terug.
+- Captures: frames worden per render-frame gepolld (`TryGetNextFrame`, nieuwste frame) en gekopieerd naar een eigen texture per HWND; die cache blijft bestaan na het stoppen van de sessies.
+- Capture-sessies en app-iconen worden op worker-threads aangemaakt (≈40 ms per sessie); de animatie start direct met gecachte frames of het icoon. Bij het opstarten wordt WGC één keer opgewarmd.
+- Captureframes hebben op Windows 11 exact de DWM-frame-bounds; `source_rect` cropt alleen als een frame de onzichtbare randen bevat (Windows 10-gedrag).
+- Wallpaper: `IDesktopWallpaper` per monitor; bestaat dat pad niet (bijv. tools van derden zoals ASUS), dan `SPI_GETDESKWALLPAPER` (TranscodedWallpaper). Fill/Fit/Stretch/Center; Tile en Span worden als Fill getekend.
+- App-icoon: jumbo-icoon uit de exe (`SHDefExtractIconW`), anders `WM_GETICON` met timeout.
+- Hover: venster schaalt 1,5% op + zachte lichte rand van 2 px; titelpil eronder, rond kruisje rechtsboven.

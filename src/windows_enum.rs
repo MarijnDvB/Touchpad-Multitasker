@@ -16,8 +16,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_OWNER,
+    EnumWindows, GetClassNameW, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_OWNER,
     MONITORINFOF_PRIMARY, WINDOWPLACEMENT, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
@@ -30,6 +30,8 @@ pub struct WindowInfo {
     /// Visible bounds on screen (physical pixels). For minimized windows: the
     /// restored rect.
     pub rect: Rect,
+    /// GetWindowRect (includes invisible resize borders); used to crop captures.
+    pub outer: Rect,
     pub minimized: bool,
     pub monitor: HMONITOR,
     pub pid: u32,
@@ -140,8 +142,15 @@ pub fn window_info(hwnd: HWND) -> Option<WindowInfo> {
         } else {
             MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
         };
+        let mut outer = RECT::default();
+        let outer = if GetWindowRect(hwnd, &mut outer).is_ok() && !minimized {
+            rect_from(outer)
+        } else {
+            rect
+        };
         Some(WindowInfo {
             hwnd,
+            outer,
             title: window_title(hwnd),
             process: process_name(pid),
             class,
