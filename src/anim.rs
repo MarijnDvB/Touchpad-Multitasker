@@ -87,11 +87,9 @@ mod tests {
     };
 
     fn run(mut s: Spring, target: f64, secs: f64, fps: f64) -> Spring {
-        let dt = 1.0 / fps;
-        let mut t = 0.0;
-        while t < secs {
-            s.step(target, P, dt);
-            t += dt;
+        let steps = (secs * fps).round() as usize;
+        for _ in 0..steps {
+            s.step(target, P, 1.0 / fps);
         }
         s
     }
