@@ -4,7 +4,9 @@ use crate::activate;
 use crate::anim::{approach, Spring, SpringParams};
 use crate::capture::{self, CaptureManager};
 use crate::config::Config;
+use crate::gesture::{Gesture, GestureConfig, GestureEvent};
 use crate::input::hotkey;
+use crate::input::touchpad::{self, Touchpad};
 use crate::render::gfx::Gfx;
 use crate::render::overlay::{self, Overlay};
 use crate::render::scene::Scene;
@@ -15,7 +17,7 @@ use anyhow::{Context, Result};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use windows::core::w;
 use windows::Win32::Foundation::{
     HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
@@ -24,8 +26,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, IsWindow,
     MsgWaitForMultipleObjectsEx, PeekMessageW, PostQuitMessage, RegisterClassExW, TranslateMessage,
-    MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_DISPLAYCHANGE, WM_HOTKEY, WM_KEYDOWN,
-    WM_QUIT, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+    MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT,
+    WM_KEYDOWN, WM_QUIT, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 /// Messages that arrive through the window procedure (sent, not posted).
@@ -80,16 +82,35 @@ pub struct App {
     prev_foreground: HWND,
     escape_registered: bool,
     closed_at: Option<Instant>,
-    /// Capture sessions still have to be started (deferred until after the first
-    /// frame so the animation never waits for them).
-    captures_pending: Vec<HWND>,
     icon_tx: Sender<(isize, Option<OwnedIcon>)>,
     icon_rx: Receiver<(isize, Option<OwnedIcon>)>,
     icons_in_flight: HashSet<isize>,
+    touchpad: Touchpad,
+    gesture: Gesture,
+    log_touchpad: bool,
+    /// Fingers are down for a possible gesture: keep the prepared state.
+    touch_pending: bool,
+    epoch: Instant,
+    cfg_mtime: Option<SystemTime>,
+}
+
+fn gesture_config(cfg: &Config) -> GestureConfig {
+    GestureConfig {
+        fingers: cfg.fingers as usize,
+        distance: cfg.swipe_distance,
+        threshold: cfg.start_threshold,
+        flick_velocity: cfg.flick_velocity,
+    }
+}
+
+fn config_mtime() -> Option<SystemTime> {
+    std::fs::metadata(crate::config::config_path())
+        .and_then(|m| m.modified())
+        .ok()
 }
 
 impl App {
-    pub fn new(cfg: Config) -> Result<Self> {
+    pub fn new(cfg: Config, log_touchpad: bool) -> Result<Self> {
         overlay::register_class(Some(wndproc))?;
         let ctl = create_controller_window()?;
         let gfx = Gfx::new()?;
@@ -98,7 +119,6 @@ impl App {
         capture::request_borderless_access();
         let (icon_tx, icon_rx) = channel();
         let mut app = Self {
-            cfg,
             gfx,
             scene,
             captures,
@@ -113,12 +133,21 @@ impl App {
             prev_foreground: HWND::default(),
             escape_registered: false,
             closed_at: None,
-            captures_pending: Vec::new(),
             icon_tx,
             icon_rx,
             icons_in_flight: HashSet::new(),
+            touchpad: Touchpad::default(),
+            gesture: Gesture::new(gesture_config(&cfg)),
+            log_touchpad,
+            touch_pending: false,
+            epoch: Instant::now(),
+            cfg_mtime: config_mtime(),
+            cfg,
         };
         hotkey::register_toggle(ctl, &app.cfg.hotkey);
+        if let Err(e) = touchpad::register(ctl) {
+            tracing::warn!("touchpad raw input registration failed: {e:#}");
+        }
         app.rebuild_views()?;
         app.warm_backgrounds();
         app.warm_capture();
@@ -184,6 +213,7 @@ impl App {
     /// gesture or the hotkey starts, before anything is visible.
     fn prepare(&mut self) {
         let t0 = Instant::now();
+        self.reload_config_if_changed();
         if let Err(e) = self.rebuild_views() {
             tracing::error!("rebuild views: {e:#}");
         }
@@ -195,7 +225,7 @@ impl App {
         let t_layout = t0.elapsed();
         let hwnds: Vec<HWND> = windows.iter().map(|w| w.hwnd).collect();
         self.captures.retain(&hwnds);
-        self.captures_pending = hwnds.clone();
+        self.captures.ensure_async(&hwnds);
         let t_capture = t0.elapsed();
         // SAFETY: IsWindow accepts any handle value.
         self.captures
@@ -215,6 +245,29 @@ impl App {
             t_capture,
             self.captures.session_count()
         );
+    }
+
+    fn reload_config_if_changed(&mut self) {
+        let m = config_mtime();
+        if m == self.cfg_mtime {
+            return;
+        }
+        self.cfg_mtime = m;
+        let cfg = Config::load_or_create();
+        tracing::info!("config changed, reloaded: {cfg:?}");
+        if cfg.hotkey != self.cfg.hotkey {
+            hotkey::unregister(self.ctl, hotkey::HOTKEY_TOGGLE);
+            hotkey::register_toggle(self.ctl, &cfg.hotkey);
+        }
+        self.gesture.set_config(gesture_config(&cfg));
+        let visuals_changed = cfg.blur != self.cfg.blur || cfg.dim != self.cfg.dim;
+        self.cfg = cfg;
+        if visuals_changed {
+            for v in &mut self.views {
+                v.bg = None;
+            }
+        }
+        crate::autostart::apply(self.cfg.autostart);
     }
 
     /// Extracts icons for windows without a cached frame on a worker thread.
@@ -339,7 +392,8 @@ impl App {
     /// Hides overlays once progress is back at 0.
     fn update_visibility(&mut self) {
         let closed = matches!(self.driver, Driver::Spring { target } if target == 0.0)
-            && self.progress.x <= 0.0;
+            && self.progress.x <= 0.0
+            && !self.touch_pending;
         if closed && (self.active || self.prepared) {
             for v in &mut self.views {
                 if let Some(o) = v.overlay.as_mut() {
@@ -350,7 +404,6 @@ impl App {
             self.active = false;
             self.prepared = false;
             self.closed_at = Some(Instant::now());
-            self.captures_pending.clear();
             self.set_escape_hotkey(false);
             tracing::debug!("overview closed");
         }
@@ -455,8 +508,83 @@ impl App {
         }
     }
 
+    fn is_open(&self) -> bool {
+        self.active && matches!(self.driver, Driver::Spring { target } if target > 0.5)
+    }
+
+    fn on_raw_input(&mut self, lparam: LPARAM) {
+        for contacts in self.touchpad.on_input(lparam) {
+            let t = self.epoch.elapsed().as_secs_f64();
+            let is_open = self.is_open();
+            let ev = self.gesture.on_frame(&contacts, t, is_open);
+            if self.log_touchpad {
+                let n = contacts.len().max(1) as f64;
+                let cy = contacts.iter().map(|c| c.y).sum::<f64>() / n;
+                let cx = contacts.iter().map(|c| c.x).sum::<f64>() / n;
+                tracing::info!(
+                    "touchpad t={t:.3} fingers={} centroid=({cx:.3},{cy:.3}) ids={:?} state={} event={ev:?}",
+                    contacts.len(),
+                    contacts.iter().map(|c| c.id).collect::<Vec<_>>(),
+                    self.gesture.state_name()
+                );
+            }
+            if let Some(ev) = ev {
+                self.on_gesture(ev);
+            }
+        }
+    }
+
+    fn on_gesture(&mut self, ev: GestureEvent) {
+        match ev {
+            GestureEvent::FingersDown => {
+                self.touch_pending = true;
+                if !self.active && !self.prepared {
+                    self.prepare();
+                    // SAFETY: no arguments.
+                    self.prev_foreground = unsafe { GetForegroundWindow() };
+                }
+            }
+            GestureEvent::Begin { base } => {
+                if !self.prepared {
+                    self.prepare();
+                    // SAFETY: no arguments.
+                    self.prev_foreground = unsafe { GetForegroundWindow() };
+                }
+                self.driver = Driver::Gesture;
+                self.progress = Spring::new(base, 0.0);
+                self.last_tick = Instant::now();
+            }
+            GestureEvent::Update { progress } => {
+                if self.driver == Driver::Gesture {
+                    self.progress = Spring::new(progress, 0.0);
+                }
+            }
+            GestureEvent::End {
+                progress,
+                velocity,
+                open,
+            } => {
+                self.touch_pending = false;
+                self.progress = Spring::new(progress, velocity);
+                if open {
+                    self.driver = Driver::Spring { target: 1.0 };
+                    self.last_tick = Instant::now();
+                } else {
+                    self.close_to(None);
+                }
+            }
+            GestureEvent::Cancel => {
+                self.touch_pending = false;
+            }
+        }
+    }
+
     fn handle_posted(&mut self, msg: &MSG) -> bool {
         match msg.message {
+            WM_INPUT => {
+                self.on_raw_input(msg.lParam);
+                false // DefWindowProc must still see WM_INPUT
+            }
             WM_HOTKEY => {
                 match msg.wParam.0 as i32 {
                     hotkey::HOTKEY_TOGGLE => self.toggle(),
@@ -528,6 +656,7 @@ impl App {
             self.handle_events();
             let now = Instant::now();
             if !wants {
+                self.update_visibility();
                 self.housekeeping(now);
                 continue;
             }
@@ -544,10 +673,6 @@ impl App {
                     for i in 0..self.views.len() {
                         self.render_view(i);
                     }
-                }
-                if !self.captures_pending.is_empty() {
-                    let list = std::mem::take(&mut self.captures_pending);
-                    self.captures.ensure_async(&list);
                 }
             }
             self.update_visibility();

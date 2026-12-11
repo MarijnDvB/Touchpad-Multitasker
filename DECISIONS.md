@@ -28,3 +28,9 @@ Eén regel per keuze, in de volgorde waarin ze zijn gemaakt.
 - Wallpaper: `IDesktopWallpaper` per monitor; bestaat dat pad niet (bijv. tools van derden zoals ASUS), dan `SPI_GETDESKWALLPAPER` (TranscodedWallpaper). Fill/Fit/Stretch/Center; Tile en Span worden als Fill getekend.
 - App-icoon: jumbo-icoon uit de exe (`SHDefExtractIconW`), anders `WM_GETICON` met timeout.
 - Hover: venster schaalt 1,5% op + zachte lichte rand van 2 px; titelpil eronder, rond kruisje rechtsboven.
+- HID-velden worden gelezen met `HidP_GetUsageValue`/`HidP_GetUsages` (robuust over fabrikanten); de pure `hid.rs` doet de frame-assemblage (hybrid mode) en normalisatie, getest met report-sequenties als fixtures.
+- Coördinaten worden genormaliseerd in eenheden van de touchpadhoogte (x én y gedeeld door het y-bereik), zodat horizontaal en verticaal vergelijkbaar zijn ongeacht de aspect ratio.
+- Gesture: verankering op het moment dat de drempel gepasseerd wordt (geen sprong); omhoog als dicht en omlaag als open; de verkeerde richting of horizontaal geeft `Cancel` en wordt genegeerd tot het aantal vingers verandert.
+- Releasesnelheid: helling van progress over de laatste 80 ms (robuust tegen de schok bij het optillen); flick boven `flick_velocity` (progress/s), anders `progress > 0.5`. De spring start met die snelheid.
+- Bij vingers neer (exact N) worden vensters/layout al voorbereid en de captures async gestart, nog vóór er beweging is.
+- Config wordt herladen bij het begin van een open-cyclus als het bestand gewijzigd is (sneltoets, gesture, visuals, autostart).

@@ -27,3 +27,13 @@ Wat alleen jij op je eigen machine kunt nalopen. Per milestone kort.
 - [ ] De achtergrond is je eigen wallpaper, wazig en gedimd.
 - [ ] Geminimaliseerde vensters tonen hun laatste inhoud of het app-icoon.
 - [ ] Video/animaties in vensters lopen live door terwijl de overview open is.
+
+## M4 Touchpad
+
+- [ ] Met 3 vingers omhoog vegen schuift de overview traploos open; de vensters volgen je vingers 1:1.
+- [ ] Halverwege stoppen en terugschuiven werkt; loslaten boven de helft klapt open, eronder valt hij dicht.
+- [ ] Een korte snelle flick omhoog opent ook, zelfs als je maar een klein stukje veegt.
+- [ ] Met de overview open: 3 vingers omlaag sluit hem.
+- [ ] 2 vingers (scrollen) en 4 vingers doen niets met Sweep.
+- [ ] Voelt de afstand goed? Anders `swipe_distance` in de config aanpassen (standaard 0.35 = 35% van de touchpadhoogte).
+- Bij twijfel: start `sweep.exe --log-touchpad` en kijk in `%APPDATA%\Sweep\logs\` of er touchpad-regels verschijnen.

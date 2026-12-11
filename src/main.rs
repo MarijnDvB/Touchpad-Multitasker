@@ -5,9 +5,11 @@
 mod activate;
 mod anim;
 mod app;
+mod autostart;
 mod capture;
 mod config;
 mod dump;
+mod gesture;
 mod input;
 mod layout;
 mod model;
@@ -150,7 +152,8 @@ fn main() {
         tracing::info!("another instance is already running; exiting");
         return;
     }
-    match app::App::new(cfg) {
+    autostart::apply(cfg.autostart);
+    match app::App::new(cfg, cli.log_touchpad) {
         Ok(mut app) => {
             if let Err(e) = app.run() {
                 tracing::error!("message loop ended with error: {e:#}");
