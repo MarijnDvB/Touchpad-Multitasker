@@ -34,6 +34,12 @@ pub struct Cli {
     pub log_touchpad: bool,
     /// `--windows-swipe on|off|status`: manage Windows' own 3-finger swipe.
     pub windows_swipe: Option<String>,
+    /// `--autostart on|off`: store in the config and apply (used by the installer).
+    pub autostart: Option<String>,
+    /// `--quit`: close a running Sweep cleanly.
+    pub quit: bool,
+    /// `--uninstall`: quit, remove autostart, give the swipe back to Windows.
+    pub uninstall: bool,
 }
 
 fn parse_cli() -> Result<Cli> {
@@ -57,6 +63,9 @@ fn parse_cli() -> Result<Cli> {
             "--search" => cli.search = Some(value("--search")?),
             "--log-touchpad" => cli.log_touchpad = true,
             "--windows-swipe" => cli.windows_swipe = args.next(),
+            "--autostart" => cli.autostart = args.next(),
+            "--quit" => cli.quit = true,
+            "--uninstall" => cli.uninstall = true,
             "-h" | "--help" => {
                 println!(
                     "sweep [--list-windows] [--dump-layout out.png] [--dump-overview out.png \
@@ -72,6 +81,29 @@ fn parse_cli() -> Result<Cli> {
 
 /// In a release build there is no console; attach to the parent's console so the
 /// debug flags can print.
+/// Asks a running Sweep to quit (it restores nothing it should keep) and waits
+/// up to 3 s for it to be gone.
+fn quit_running() {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
+    // SAFETY: plain window lookups and a posted message.
+    unsafe {
+        let Ok(hwnd) = FindWindowW(w!("SweepController"), PCWSTR::null()) else {
+            return;
+        };
+        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        for _ in 0..60 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if FindWindowW(w!("SweepController"), PCWSTR::null()).is_err() {
+                tracing::info!("running Sweep closed");
+                return;
+            }
+        }
+        tracing::warn!("running Sweep did not close in time");
+    }
+}
+
 fn attach_console() {
     #[cfg(not(debug_assertions))]
     // SAFETY: plain Win32 call without pointers.
@@ -145,6 +177,26 @@ fn main() {
             eprintln!("dump-overview failed: {e:#}");
             std::process::exit(1);
         }
+        return;
+    }
+    if cli.quit || cli.uninstall {
+        quit_running();
+    }
+    if cli.uninstall {
+        autostart::apply(false);
+        system_gesture::set(1);
+        tracing::info!("uninstall cleanup done");
+        return;
+    }
+    if cli.quit {
+        return;
+    }
+    if let Some(mode) = cli.autostart.as_deref() {
+        let on = mode == "on";
+        if let Err(e) = config::Config::set_value("autostart", if on { "true" } else { "false" }) {
+            tracing::warn!("autostart: {e:#}");
+        }
+        autostart::apply(on);
         return;
     }
     if let Some(mode) = cli.windows_swipe.as_deref() {

@@ -67,3 +67,9 @@ Wat alleen jij op je eigen machine kunt nalopen. Per milestone kort.
 - [ ] Sweep draait al en Explorer is opnieuw gestart: 3 vingers omhoog opent direct alleen Sweep, geen Taakweergave meer ervoor.
 - [ ] Werkt het toch nog niet: meld je één keer af en weer aan.
 - [ ] Windows-gebaar ooit terug willen: `sweep.exe --windows-swipe on`.
+
+## Installer (v0.1.1)
+
+- [ ] `SweepSetup-0.1.1.exe` dubbelklikken: Nederlandstalige wizard, geen admin-vraag, na Installeren draait Sweep.
+- [ ] Startmenu bevat "Sweep"; Instellingen > Apps bevat "Sweep 0.1.1".
+- [ ] Verwijderen via Apps: Sweep stopt, Explorer herstart één keer en het Windows-gebaar (Taakweergave) werkt weer. Daarna opnieuw installeren zet het weer uit. (Niet zelf getest, om je Explorer niet onnodig te herstarten.)

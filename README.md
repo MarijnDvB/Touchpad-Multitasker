@@ -15,11 +15,15 @@ Laat je los, dan klapt de overview open of valt hij dicht.
 
 ## Installatie
 
-1. Download `sweep.exe` bij de nieuwste [release](../../releases) en zet hem ergens neer, bijvoorbeeld in `%LOCALAPPDATA%\Programs\Sweep\`.
-2. Sweep zet het eigen 3-vinger-veeggebaar van Windows (Taakweergave) bij de eerste start automatisch uit. Daarvoor herstart Sweep Explorer één keer (de taakbalk knippert kort, open Verkenner-vensters sluiten). Het blijft uit, ook na Afsluiten; terugzetten kan met `sweep.exe --windows-swipe on`. Neemt Windows het gebaar toch nog over? Zet het dan handmatig uit:
-   **Instellingen > Bluetooth en apparaten > Touchpad > Bewegingen met drie vingers > Vegen: Niets**.
-3. Start `sweep.exe`. Er verschijnt een icoon in het systeemvak (rechtsonder).
-4. Wil je dat Sweep automatisch start? Zet `autostart = true` in de config (zie hieronder).
+1. Download **`SweepSetup-<versie>.exe`** bij de nieuwste [release](../../releases) en voer hem uit. Er zijn geen administratorrechten nodig.
+2. Laat het vinkje **Sweep starten wanneer Windows start** aan als je dat wilt, en klik op Installeren. Sweep start direct.
+3. Bij de eerste start zet Sweep het eigen 3-vinger-veeggebaar van Windows (Taakweergave) uit. Daarvoor herstart Explorer één keer: de taakbalk knippert kort en open Verkenner-vensters sluiten.
+
+Bijwerken: voer de nieuwe installer uit; een draaiende Sweep wordt vanzelf gesloten en daarna opnieuw gestart.
+Verwijderen: via **Instellingen > Apps**. Daarbij wordt autostart verwijderd en krijgt Windows zijn eigen 3-vinger-gebaar terug.
+
+Liever zonder installer: download `sweep.exe`, zet hem bijvoorbeeld in `%LOCALAPPDATA%\Programs\Sweep\` en start hem. Neemt Windows het gebaar dan nog over, zet het handmatig uit:
+**Instellingen > Bluetooth en apparaten > Touchpad > Bewegingen met drie vingers > Vegen: Niets**.
 
 Geen touchpad? De sneltoets **Win+Alt+Space** opent en sluit de overview ook.
 
@@ -76,6 +80,9 @@ sweep.exe --dump-layout out.png          # layout als rechthoeken
 sweep.exe --dump-overview out.png [--progress 0.5] [--hover N] [--monitor N] [--search tekst]
 sweep.exe --log-touchpad                 # contacten en gesture-state naar de log
 sweep.exe --windows-swipe status|off|on  # Windows' eigen 3-vinger-veeggebaar bekijken/uit/aan
+sweep.exe --autostart on|off             # autostart in de config zetten en toepassen
+sweep.exe --quit                         # een draaiende Sweep netjes sluiten
+sweep.exe --uninstall                    # sluiten, autostart weg, Windows-gebaar terug
 ```
 
 ## Bouwen
@@ -83,7 +90,8 @@ sweep.exe --windows-swipe status|off|on  # Windows' eigen 3-vinger-veeggebaar be
 Rust (stable) met de MSVC-toolchain:
 
 ```
-cargo build --release
+cargo build --release              # alleen sweep.exe
+powershell -File installer\build.ps1  # sweep.exe + dist\SweepSetup-<versie>.exe (Inno Setup 6 nodig)
 ```
 
 Gebouwd met de `windows`-crate: Direct3D 11, Direct2D en DirectComposition voor

@@ -99,6 +99,16 @@ impl Config {
         }
     }
 
+    /// Sets `key = value` in config.toml, keeping the rest of the file (and the
+    /// user's comments) as is. Creates the file with defaults first if needed.
+    pub fn set_value(key: &str, value: &str) -> Result<()> {
+        let _ = Self::load_or_create();
+        let path = config_path();
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        std::fs::write(&path, set_line(&text, key, value))
+            .with_context(|| format!("writing {}", path.display()))
+    }
+
     fn try_load() -> Result<Config> {
         let path = config_path();
         if !path.exists() {
@@ -134,9 +144,52 @@ impl Config {
     }
 }
 
+/// Replaces the top-level `key = ...` line, or appends one. Pure, for tests.
+fn set_line(text: &str, key: &str, value: &str) -> String {
+    let mut found = false;
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        if line.starts_with('[') {
+            // Only top-level keys are written; never touch tables.
+            if !found {
+                out.push(format!("{key} = {value}"));
+                found = true;
+            }
+            out.push(line.to_owned());
+            continue;
+        }
+        let name = line.split('=').next().unwrap_or("").trim();
+        if !found && line.contains('=') && name == key {
+            out.push(format!("{key} = {value}"));
+            found = true;
+        } else {
+            out.push(line.to_owned());
+        }
+    }
+    if !found {
+        out.push(format!("{key} = {value}"));
+    }
+    out.join("\n") + "\n"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_line_replaces_or_appends() {
+        let t = "# c\nfingers = 3\nautostart = false\n";
+        assert_eq!(
+            set_line(t, "autostart", "true"),
+            "# c\nfingers = 3\nautostart = true\n"
+        );
+        assert_eq!(
+            set_line("fingers = 3", "autostart", "true"),
+            "fingers = 3\nautostart = true\n"
+        );
+        let parsed: Config = toml::from_str(&set_line(t, "autostart", "true")).unwrap();
+        assert!(parsed.autostart);
+    }
 
     #[test]
     fn partial_config_uses_defaults() {

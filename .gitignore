@@ -2,3 +2,4 @@
 *.png
 !docs/*.png
 settings.json
+/dist
