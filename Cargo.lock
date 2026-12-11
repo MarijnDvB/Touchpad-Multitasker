@@ -421,6 +421,8 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "windows",
+ "windows-future",
+ "windows-numerics",
 ]
 
 [[package]]

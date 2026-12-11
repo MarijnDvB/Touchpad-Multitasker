@@ -1,6 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Temporary while milestones land; removed in M6.
+#![allow(dead_code)]
 
 mod config;
+mod dump;
+mod layout;
+mod model;
+mod render;
+mod windows_enum;
 
 use anyhow::Result;
 use std::path::PathBuf;
@@ -104,5 +111,21 @@ fn main() {
         env!("CARGO_PKG_VERSION"),
         cfg
     );
-    let _ = cli;
+    // SAFETY: COM init for this thread, balanced by process exit.
+    unsafe {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    if let Some(out) = &cli.dump_layout {
+        attach_console();
+        if let Err(e) = dump::dump_layout(&cfg, cli.monitor, out) {
+            eprintln!("dump-layout failed: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if cli.list_windows {
+        attach_console();
+        windows_enum::print_windows();
+    }
 }
